@@ -57,7 +57,7 @@ def main() -> int:
     shutil.rmtree(VENV, ignore_errors=True)
     if run([sys.executable, "-m", "venv", str(VENV)]) != 0:
         return 1
-    python = VENV / "bin" / "python"
+    python = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if run([str(python), "-m", "pip", "install", "--quiet", "--upgrade", "pip"]) != 0:
         return 1
     if run([str(python), "-m", "pip", "install", "--quiet", "-e", install_spec()]) != 0:
