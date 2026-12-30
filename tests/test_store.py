@@ -925,7 +925,10 @@ def test_the_supplier_report_counts_what_each_one_did(cli_yard: dict[str, object
         flags("store order add", supplier="Chandlery Ltd", item=("FEN-30:4",), on="2026-12-20"),
         db=db,  # type: ignore[arg-type]
     )[1]
-    ok(["store", "order", "receive", str(placed["id"])], db=db)  # type: ignore[arg-type]
+    ok(
+        ["store", "order", "receive", str(placed["id"]), "--on", "2026-12-29"],
+        db=db,  # type: ignore[arg-type]
+    )
     payload = invoke_json(
         ["report", "supplier-reliability", "--from", "2026-12-01", "--to", "2027-02-01"],
         db=db,  # type: ignore[arg-type]

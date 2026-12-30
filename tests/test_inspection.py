@@ -6,6 +6,11 @@ because "we fixed it" with no job number is how the same cleat gets fixed twice.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+import pytest
+
+from sliphaven.clock import SystemClock
 from tests.cli_runner import invoke_json, invoke_streams, ok
 
 
@@ -433,7 +438,13 @@ def test_a_berth_past_the_interval_is_stale(cli_yard: dict[str, object]) -> None
     assert payload["oldest_days"] > 14
 
 
-def test_the_coverage_report_carries_what_is_standing(cli_yard: dict[str, object]) -> None:
+def test_the_coverage_report_carries_what_is_standing(
+    cli_yard: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The report counts from today, so the day is pinned: nine days after the walk.
+    monkeypatch.setattr(
+        SystemClock, "now", lambda self: datetime(2026, 12, 29, 12, tzinfo=timezone.utc)
+    )
     db = cli_yard["db"]
     ok(
         [

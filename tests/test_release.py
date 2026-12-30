@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -62,6 +63,9 @@ def repo(tmp_path: Path) -> Path:
     )
     (tmp_path / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
     subprocess.run(("git", "init", "-q"), cwd=tmp_path, check=True)
+    # An annotated tag needs a tagger, and a build machine has no identity of its own.
+    subprocess.run(("git", "config", "user.name", "T"), cwd=tmp_path, check=True)
+    subprocess.run(("git", "config", "user.email", "t@example.com"), cwd=tmp_path, check=True)
     subprocess.run(("git", "add", "-A"), cwd=tmp_path, check=True)
     subprocess.run(
         ("git", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "start"),
@@ -158,7 +162,7 @@ def test_a_green_release_creates_the_tag(repo: Path) -> None:
 def test_the_tool_is_reachable_as_a_script() -> None:
     root = Path(__file__).resolve().parent.parent
     completed = subprocess.run(
-        ("python3", "scripts/release.py", "--dry-run"),
+        (sys.executable, "scripts/release.py", "--dry-run"),
         cwd=root,
         capture_output=True,
         text=True,

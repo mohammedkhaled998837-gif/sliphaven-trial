@@ -1,0 +1,61 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.12"
+      - name: Tag matches the package version
+        run: |
+          python - <<'PY'
+          import os, re, pathlib
+          version = re.search(r'__version__ = "([^"]+)"',
+                              pathlib.Path("src/sliphaven/version.py").read_text()).group(1)
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          if version != tag:
+              raise SystemExit(f"tag {tag} does not match version {version}")
+          PY
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.lock
+          pip install --no-deps -e .
+          python -m pytest
+
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.12"
+      - name: Build distributions
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+      - name: Container smoke test
+        run: |
+          docker build -t sliphaven:release .
+          docker run --rm sliphaven:release --version
+      - name: Healthcheck runs inside the image
+        run: docker run --rm -e SLIPHAVEN_DB=/tmp/ci.db -e SLIPHAVEN_ACTOR=ci sliphaven:release healthcheck
+      - name: The image declares the healthcheck Docker will run
+        run: |
+          test -n "$(docker inspect --format '{{.Config.Healthcheck.Test}}' sliphaven:release)"
+          docker inspect --format '{{.Config.Healthcheck.Test}}' sliphaven:release | grep -q healthcheck
+      - uses: actions/upload-artifact@6f51ac03b9356f520e9adb1b1b7802705f340c2b # v4.5.0
+        with:
+          name: distributions
+          path: dist/
