@@ -12,19 +12,78 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sliphaven.clock import Clock
-from sliphaven.domain.pricing.contracts import prorated_credit
+from sliphaven.domain.deposits import require_deposit_returned
+from sliphaven.domain.lifecycle import CONTRACT_TRANSITIONS, require_transition
+from sliphaven.domain.pricing.contracts import berth_amount, prorated_credit
 from sliphaven.errors import RuleViolation, ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Contract, Invoice
-from sliphaven.spec.enums import ContractStatus, InvoiceStatus
+from sliphaven.spec.enums import ChargeKind, ContractStatus, InvoiceStatus
 from sliphaven.store.connection import transaction
 from sliphaven.store.repositories.contracts import ContractRepository
+from sliphaven.store.repositories.credit_notes import CreditNoteRepository
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.rate_plans import RatePlanRepository
+from sliphaven.store.repositories.suspensions import SuspensionRepository
+
+
+def terminate_contract(
+    connection: sqlite3.Connection, clock: Clock, contract_id: str, *, actor: str
+) -> Contract:
+    """Keep the last occupied day in the regular run and correct any advance bills."""
+    with transaction(connection):
+        contracts = ContractRepository(connection, clock)
+        contract = contracts.get(contract_id)
+        require_transition(
+            contract.status, ContractStatus.TERMINATED, CONTRACT_TRANSITIONS, subject="contract"
+        )
+        require_deposit_returned(connection, clock, contract_id)
+        if contract.status in (ContractStatus.DRAFT, ContractStatus.TERMINATED):
+            return contracts.set_status(contract_id, ContractStatus.TERMINATED, actor=actor)
+
+        # The departure day is used. DateRange ends at the first unused day.
+        until = min(contract.period.end, clock.today() + timedelta(days=1))
+        ended = contracts.set_status(
+            contract_id, ContractStatus.TERMINATED, actor=actor, bill_until=until
+        )
+        if until < contract.period.end:
+            _credit_unused_days(connection, clock, contract, until, actor)
+        return ended
+
+
+def _credit_unused_days(
+    connection: sqlite3.Connection, clock: Clock, contract: Contract, until: date, actor: str
+) -> None:
+    invoices = InvoiceRepository(connection, clock)
+    suspensions = SuspensionRepository(connection, clock)
+    notes = CreditNoteRepository(connection, clock)
+    used = DateRange(contract.period.start, max(contract.period.start, until))
+    for invoice in invoices.list_for_subject("contract", contract.id):
+        if invoice.status is not InvoiceStatus.ISSUED or invoice.period.end <= until:
+            continue
+        suspended = suspensions.suspended_days_by_contract(invoice.period).get(contract.id, 0)
+        days = max(0, used.overlap_days(invoice.period) - suspended)
+        # Subtract the rounded price of the stay from the actual berth charge.
+        # Rounding the unused fraction separately can leave a cent behind.
+        credit = Money.sum(
+            line.amount - berth_amount(line.unit_amount, days, invoice.period)
+            for line in invoices.lines_for(invoice.id)
+            if line.kind is ChargeKind.BERTH
+        )
+        credit = min(credit, invoice.total - invoice.credited - invoice.written_off)
+        if credit.cents > 0:
+            notes.issue(
+                invoice_id=invoice.id,
+                amount=credit,
+                reason="Unused berth days after termination",
+                issued_on=clock.today(),
+                actor=actor,
+                unused_berth_days=True,
+            )
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import date
 
 from sliphaven.errors import NotFoundError, ValidationError
@@ -17,6 +18,7 @@ from sliphaven.store.repositories.common import (
     insert_row,
     integer,
     now_iso,
+    opt_text,
     require_actor,
     select_by_ids,
     text,
@@ -139,6 +141,27 @@ class ContractRepository(Audited):
         )
         return [_to_contract(row) for row in rows]
 
+    def for_billing(self, period: DateRange) -> list[Contract]:
+        """Include the used portion of terminated seasons, preserving the agreed term."""
+        rows = self._rows(
+            f"SELECT {_COLUMNS}, bill_until FROM contracts "
+            "WHERE start_date < ? AND end_date > ? AND "
+            "(status IN ('active', 'suspended') OR (status = 'terminated' AND bill_until > ?)) "
+            "ORDER BY start_date, id",
+            (period.end.isoformat(), period.start.isoformat(), period.start.isoformat()),
+        )
+        due = []
+        for row in rows:
+            contract = _to_contract(row)
+            until = opt_text(row, "bill_until")
+            if until is not None:
+                end = min(contract.period.end, date.fromisoformat(until))
+                if end <= contract.period.start:
+                    continue
+                contract = replace(contract, period=DateRange(contract.period.start, end))
+            due.append(contract)
+        return due
+
     def list_by_ids(self, contract_ids: list[str]) -> list[Contract]:
         return select_by_ids(
             self,
@@ -149,7 +172,14 @@ class ContractRepository(Audited):
             mapper=_to_contract,
         )
 
-    def set_status(self, contract_id: str, status: ContractStatus, *, actor: str) -> Contract:
+    def set_status(
+        self,
+        contract_id: str,
+        status: ContractStatus,
+        *,
+        actor: str,
+        bill_until: date | None = None,
+    ) -> Contract:
         actor = require_actor(actor)
         contract = self.get(contract_id)
         if contract.status is status:
@@ -158,7 +188,11 @@ class ContractRepository(Audited):
             self._connection,
             "contracts",
             key={"id": contract_id},
-            values={"status": status.value, "updated_at": now_iso(self._clock)},
+            values={
+                "status": status.value,
+                "updated_at": now_iso(self._clock),
+                "bill_until": bill_until.isoformat() if bill_until else None,
+            },
         )
         self.audit(
             "contract.status",

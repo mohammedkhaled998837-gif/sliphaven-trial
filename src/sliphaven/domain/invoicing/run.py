@@ -1,4 +1,4 @@
-"""The monthly billing run over active contracts.
+"""The monthly billing run over contracts with days to charge.
 
 The run is idempotent: the invoice table's unique key on (subject, period)
 means running May twice bills May once, and the second run reports the invoice
@@ -20,7 +20,6 @@ from sliphaven.money import Money
 from sliphaven.periods import DateRange
 from sliphaven.spec.charges import ChargeLine
 from sliphaven.spec.entities import Contract, PowerTier
-from sliphaven.spec.enums import ContractStatus
 from sliphaven.store.connection import transaction
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.contracts import ContractRepository
@@ -89,18 +88,13 @@ def bill_contracts(
     actor: str,
     dry_run: bool = False,
 ) -> BillingRun:
-    """Invoice every active contract that overlaps ``period``."""
+    """Invoice each contract for the part of the period it used."""
     if period.days < 1:
         raise ValidationError("a billing period needs at least one day", given=str(period))
-    contracts = [
-        contract
-        for contract in ContractRepository(connection, clock).list_all()
-        if contract.status in (ContractStatus.ACTIVE, ContractStatus.SUSPENDED)
-    ]
-    due = [contract for contract in contracts if contract.period.overlaps(period)]
-    if not due:
-        return BillingRun(period=period, outcomes=())
     with transaction(connection):
+        due = ContractRepository(connection, clock).for_billing(period)
+        if not due:
+            return BillingRun(period=period, outcomes=())
         outcomes = _bill_each(connection, clock, due, period, actor, dry_run)
     return BillingRun(period=period, outcomes=tuple(outcomes))
 

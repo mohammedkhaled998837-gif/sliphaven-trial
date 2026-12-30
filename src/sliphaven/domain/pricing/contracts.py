@@ -53,6 +53,11 @@ def suspension_credit(
     return plan.amount.scale(Decimal(away) / Decimal(month.days))
 
 
+def berth_amount(monthly: Money, days: int, month: DateRange) -> Money:
+    """Prorate the monthly amount once, including when correcting an issued bill."""
+    return monthly.scale(Decimal(days) / Decimal(month.days))
+
+
 def bill_contract_month(
     contract: Contract,
     plan: RatePlan,
@@ -73,8 +78,7 @@ def bill_contract_month(
     days = billable_days(contract, month, suspended_days)
     if days == 0:
         return []
-    fraction = Decimal(days) / Decimal(month.days)
-    amount = plan.amount.scale(fraction)
+    amount = berth_amount(plan.amount, days, month)
     if amount.is_zero:
         return []
     lines = [

@@ -7,12 +7,10 @@ from datetime import date
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, MoneyParam
-from sliphaven.domain.deposits import (
-    require_deposit_returned,
-)
 from sliphaven.domain.lifecycle import CONTRACT_TRANSITIONS, require_transition
 from sliphaven.domain.placement import activate_contract
 from sliphaven.domain.pricing.contracts import suspension_credit
+from sliphaven.domain.termination import terminate_contract
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange, month_bounds, season_bounds
@@ -164,15 +162,9 @@ def resume(context: AppContext, contract_id: str) -> None:
 @click.argument("contract_id")
 @click.pass_obj
 def terminate(context: AppContext, contract_id: str) -> None:
-    """End a contract for good."""
-    repository = ContractRepository(context.connection, context.clock)
-    record = repository.get(contract_id)
-    require_transition(
-        record.status, ContractStatus.TERMINATED, CONTRACT_TRANSITIONS, subject="contract"
-    )
-    require_deposit_returned(context.connection, context.clock, contract_id)
-    updated = repository.set_status(
-        contract_id, ContractStatus.TERMINATED, actor=context.require_actor()
+    """End a contract, including today as the last day at the berth."""
+    updated = terminate_contract(
+        context.connection, context.clock, contract_id, actor=context.require_actor()
     )
     context.emit(contract_payload(updated), f"contract {updated.id} terminated")
 

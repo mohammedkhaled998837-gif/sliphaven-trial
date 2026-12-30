@@ -105,13 +105,14 @@ class SuspensionRepository(Audited):
         """
         rows = self._rows(
             """
-            SELECT contract_id,
-                   sum(
-                       CAST(julianday(min(end_date, ?)) - julianday(max(start_date, ?)) AS INTEGER)
-                   ) AS days
-              FROM contract_suspensions
-             WHERE end_date > ? AND start_date < ?
-             GROUP BY contract_id
+            SELECT s.contract_id,
+                   sum(max(0, CAST(
+                       julianday(min(s.end_date, c.end_date, coalesce(c.bill_until, c.end_date), ?))
+                       - julianday(max(s.start_date, c.start_date, ?)) AS INTEGER
+                   ))) AS days
+              FROM contract_suspensions s JOIN contracts c ON c.id = s.contract_id
+             WHERE s.end_date > ? AND s.start_date < ?
+             GROUP BY s.contract_id
             """,
             (
                 period.end.isoformat(),

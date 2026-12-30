@@ -16,7 +16,7 @@ from sliphaven.errors import ConflictError, NotFoundError, ValidationError
 from sliphaven.ids import new_id
 from sliphaven.money import Money
 from sliphaven.spec.entities import CreditNote
-from sliphaven.spec.enums import InvoiceStatus
+from sliphaven.spec.enums import ChargeKind, InvoiceStatus
 from sliphaven.store.repositories.common import (
     Audited,
     insert_row,
@@ -56,6 +56,7 @@ class CreditNoteRepository(Audited):
         reason: str,
         issued_on: date,
         actor: str,
+        unused_berth_days: bool = False,
     ) -> CreditNote:
         actor = require_actor(actor)
         clean_reason = reason.strip()
@@ -70,7 +71,16 @@ class CreditNoteRepository(Audited):
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
-        if amount > invoice.outstanding:
+        lines = self._invoices.lines_for(invoice_id)
+        limit = invoice.outstanding
+        if unused_berth_days:
+            # An advance payment can leave a balance owed back to the owner.
+            # Only berth revenue changes. The utilities were still consumed.
+            lines = [line for line in lines if line.kind is ChargeKind.BERTH]
+            limit = min(
+                invoice.outstanding + invoice.paid, Money.sum(line.amount for line in lines)
+            )
+        if amount > limit:
             raise ConflictError(
                 "a credit cannot exceed what the invoice still owes",
                 invoice=invoice.number,
@@ -101,7 +111,7 @@ class CreditNoteRepository(Audited):
         )
         self._invoices.apply_credit(invoice_id, amount)
         self._ledger.post(
-            reversal_entries(self._invoices.lines_for(invoice_id), amount),
+            reversal_entries(lines, amount),
             memo=f"Credit note {note.number} against invoice {invoice.number}",
         )
         self.audit(

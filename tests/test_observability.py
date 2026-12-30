@@ -88,7 +88,7 @@ def test_metrics_read_the_marina_as_it_stands(connection: sqlite3.Connection, cl
     }
     assert samples["berths"] == 0
     assert samples["occupancy_ratio"] == 0.0
-    assert samples["schema_version"] == 47
+    assert samples["schema_version"] == 48
 
 
 def test_the_exposition_names_every_metric_once(connection: sqlite3.Connection, clock: FixedClock):

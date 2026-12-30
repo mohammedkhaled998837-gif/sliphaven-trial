@@ -191,6 +191,7 @@ def test_the_rebilling_migration_keeps_every_row_and_orphans_nothing(
         45,
         46,
         47,
+        48,
     ]
 
     assert list(raw_connection.execute("PRAGMA foreign_key_check")) == []

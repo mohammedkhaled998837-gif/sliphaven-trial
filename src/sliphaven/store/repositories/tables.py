@@ -234,6 +234,7 @@ TABLE_COLUMNS: dict[str, frozenset[str]] = {
             "rate_plan_id",
             "status",
             "deposit_cents",
+            "bill_until",
             "created_at",
             "updated_at",
         }
