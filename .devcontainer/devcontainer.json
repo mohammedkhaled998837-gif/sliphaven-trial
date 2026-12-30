@@ -1,0 +1,22 @@
+{
+  "name": "sliphaven",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "postCreateCommand": "pip install -r requirements-dev.lock && pip install --no-deps -e .",
+  "postStartCommand": "sliphaven --version",
+  "remoteEnv": {
+    "SLIPHAVEN_DB": "${containerWorkspaceFolder}/marina.db",
+    "SLIPHAVEN_ACTOR": "developer"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["charliermarsh.ruff", "ms-python.mypy-type-checker"],
+      "settings": {
+        "python.testing.pytestEnabled": true,
+        "editor.formatOnSave": true
+      }
+    }
+  }
+}

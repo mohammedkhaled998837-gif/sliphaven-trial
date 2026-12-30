@@ -1,0 +1,46 @@
+# A marina office deployment: the tool, a directory of metric files, and the
+# exporter that publishes them. Run administration commands with
+#   docker compose run --rm sliphaven report summary --month 2026-06
+# and put the metrics run in the host's cron, once a minute:
+#   * * * * * cd /srv/sliphaven && docker compose run --rm metrics
+services:
+  sliphaven:
+    build: .
+    image: sliphaven:local
+    environment:
+      SLIPHAVEN_DB: /data/marina.db
+      SLIPHAVEN_ACTOR: harbourmaster
+    volumes:
+      - marina-data:/data
+    restart: "no"
+
+  # Writes the Prometheus exposition where the exporter below reads it. Run it
+  # from cron; it is not a long-running service.
+  metrics:
+    build: .
+    image: sliphaven:local
+    command: ["metrics", "--out", "/textfiles/sliphaven.prom"]
+    environment:
+      SLIPHAVEN_DB: /data/marina.db
+    volumes:
+      - marina-data:/data
+      - metric-textfiles:/textfiles
+    restart: "no"
+
+  # node-exporter's textfile collector turns the file into a scrape target, so
+  # Prometheus needs no custom exporter and Sliphaven needs no HTTP server.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    command:
+      - "--collector.textfile.directory=/textfiles"
+      - "--path.rootfs=/host"
+    volumes:
+      - metric-textfiles:/textfiles:ro
+      - /:/host:ro,rslave
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+
+volumes:
+  marina-data:
+  metric-textfiles:
