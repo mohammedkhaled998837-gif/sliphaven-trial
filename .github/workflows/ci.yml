@@ -94,4 +94,5 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install -r requirements-dev.lock
           "$RUNNER_TEMP/venv/bin/pip" install --no-deps -e ".[observability]"
       - name: Tests in the fresh environment
-        run: "$RUNNER_TEMP/venv/bin/python" -m pytest
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -m pytest
