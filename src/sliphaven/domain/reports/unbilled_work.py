@@ -27,11 +27,6 @@ class UnbilledJob:
     cost: Money
     where: str
 
-    @property
-    def days_waiting(self) -> int:
-        """How long the marina has carried the cost."""
-        return (date.today() - self.completed_on).days
-
 
 @dataclass(frozen=True, slots=True)
 class UnbilledWorkReport:

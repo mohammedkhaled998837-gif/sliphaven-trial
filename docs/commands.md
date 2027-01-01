@@ -358,7 +358,9 @@ runs the same checks and reports the same figures without writing anything.
 ## contract close
 `sliphaven contract close CONTRACT --on 2026-11-01` settles a contract in one
 transaction: it refuses while an invoice on the contract is still unpaid, refunds
-whatever deposit is held, and ends the contract. The berth is free afterwards.
+whatever deposit is held, and ends the contract. The berth is free from the next
+day. Check `report unbilled` for the closing month first: days used before the
+closing are still billed by `invoice run`, after the deposit has gone back.
 
 Closing twice is refused rather than reported as a second refund of nothing.
 

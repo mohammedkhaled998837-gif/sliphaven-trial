@@ -48,7 +48,7 @@ def afloat_stays(
     """Stays checked in today, optionally for one berth or one boat."""
     rows = connection.execute(
         "SELECT id FROM occupied_stays WHERE status<>'planned' AND arrival_date<=? "
-        "AND service_end>? AND (? IS NULL OR berth_id=?) AND (? IS NULL OR vessel_id=?)",
+        "AND here_until>? AND (? IS NULL OR berth_id=?) AND (? IS NULL OR vessel_id=?)",
         (today.isoformat(), today.isoformat(), berth_id, berth_id, vessel_id, vessel_id),
     )
     return StayRepository(connection, clock).list_by_ids([row["id"] for row in rows])

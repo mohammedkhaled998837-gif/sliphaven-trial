@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -182,28 +183,34 @@ def test_the_collections_export_of_an_empty_month_has_only_headers(
 
 
 def test_the_collections_export_can_read_a_past_day(
-    cli_yard: dict[str, object], tmp_path: Path
+    cli_yard: dict[str, object], tmp_path: Path, desk_day: Callable[[date], None]
 ) -> None:
     """The file has to follow the report's as-of rule, not just the report's columns."""
-    from tests.cli_runner import ok
+    from tests.cli_runner import flags, invoke_json, ok
     from tests.cli_yard import billed_contract
 
     db = cli_yard["db"]
+    desk_day(date(2026, 5, 31))
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
-    target = tmp_path / "past.csv"
+    number = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"]
+    desk_day(date(2026, 6, 10))
     ok(
-        [
-            "export",
-            "collections",
-            "--month",
-            "2026-05",
-            "--as-of",
-            "2020-01-01",
-            "--out",
-            str(target),
-        ],
+        flags(
+            "payment record",
+            invoice=number,
+            amount="1240.00",
+            method="transfer",
+            on="2026-05-31",
+        ),
         db=db,
     )
-    rows = list(csv.DictReader(target.open(encoding="utf-8")))
-    assert rows[0]["collected"] == "0.00"
-    assert rows[0]["still_owed"] == "1240.00"
+
+    def exported(day: str) -> list[dict[str, str]]:
+        target = tmp_path / f"{day}.csv"
+        command = ["export", "collections", "--month", "2026-05", "--as-of", day]
+        ok([*command, "--out", str(target)], db=db)
+        return list(csv.DictReader(target.open(encoding="utf-8")))
+
+    assert exported("2026-05-30") == []
+    (row,) = exported("2026-05-31")
+    assert (row["collected"], row["still_owed"]) == ("1240.00", "0.00")

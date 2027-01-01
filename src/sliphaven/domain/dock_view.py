@@ -111,7 +111,7 @@ def _occupant(connection: sqlite3.Connection, berth_id: str, on: date) -> BerthO
               JOIN owners o ON o.id = s.owner_id
               JOIN vessels v ON v.id = s.vessel_id
              WHERE s.berth_id = ? AND s.status <> 'planned'
-               AND s.arrival_date <= ? AND s.service_end > ?
+               AND s.arrival_date <= ? AND s.here_until > ?
              ORDER BY s.arrival_date DESC
              LIMIT 1
             """,

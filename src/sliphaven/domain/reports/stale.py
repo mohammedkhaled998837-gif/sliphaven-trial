@@ -99,7 +99,7 @@ def build_stale_report(
         "FROM vessel_documents d JOIN vessels v ON v.id = d.vessel_id "
         "WHERE d.kind = 'insurance' AND d.expires_on < ? "
         "  AND (v.id IN (SELECT vessel_id FROM occupied_stays WHERE status<>'planned' "
-        "          AND arrival_date<=? AND service_end>?) "
+        "          AND arrival_date<=? AND here_until>?) "
         "    OR v.id IN (SELECT vessel_id FROM billable_contracts WHERE start_date<=? "
         "          AND service_end>?)) ",
         (day.isoformat(),) + (day.isoformat(),) * 4,

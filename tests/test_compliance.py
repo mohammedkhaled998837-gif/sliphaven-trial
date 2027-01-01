@@ -211,3 +211,20 @@ def test_a_paper_can_be_taken_off_file_and_the_boat_shows_up_again(boat):
     assert "insurance" in row["detail"]
     with pytest.raises(NotFoundError):
         documents.remove(stack["vessel"].id, DocumentKind.INSURANCE, actor="ops")
+
+
+def test_an_overdue_boat_stays_on_the_water_until_it_is_checked_out(boat):
+    """The booked days ended on 4 May; the boat is still in the berth in July."""
+    from sliphaven.domain.reports.current import afloat_stays
+    from sliphaven.spec.enums import StayStatus
+    from sliphaven.store.repositories.stays import StayRepository
+    from tests.scenarios import open_stay
+
+    connection, clock, stack = boat
+    stay = open_stay(connection, clock, stack, checked_in=True)
+    july = date(2026, 7, 1)
+    assert [item.id for item in afloat_stays(connection, clock, july)] == [stay.id]
+    StayRepository(connection, clock).set_status(stay.id, StayStatus.CHECKED_OUT, actor="ops")
+    connection.execute("UPDATE stays SET checked_out_on='2026-06-20' WHERE id=?", (stay.id,))
+    assert afloat_stays(connection, clock, july) == []
+    assert len(afloat_stays(connection, clock, date(2026, 6, 19))) == 1

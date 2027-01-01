@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from sliphaven.clock import Clock
 from sliphaven.domain.deposits import refund_deposit
@@ -121,7 +121,14 @@ def close_contract(
             return summary
         if not held.is_zero:
             refund_deposit(connection, clock, contract_id, held, moved_on=on, actor=actor)
-        ended = contracts.set_status(contract_id, ContractStatus.TERMINATED, actor=actor)
+        # The closing day is used. A draft never used its berth.
+        used = contract.status is not ContractStatus.DRAFT
+        ended = contracts.set_status(
+            contract_id,
+            ContractStatus.TERMINATED,
+            actor=actor,
+            bill_until=min(contract.period.end, on + timedelta(days=1)) if used else None,
+        )
     return ClosedContract(
         contract=ended,
         refunded=summary.refunded,

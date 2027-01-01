@@ -10,6 +10,15 @@ Changelog, and the project uses semantic versioning.
 - `healthcheck` reads the free space when the database is named without its folder,
   such as `./marina.db` on Windows.
 
+- A boat that overstays its booking stays on the day board, the dock view, the summary and the
+  lapsed-insurance list until it is checked out. It used to drop off on the booked departure day.
+
+- A closed contract keeps the days it used, so its berth still counts in the months before the
+  closing. Days nobody billed show in `report unbilled`, and the month's run bills them.
+  Upgrade 51 restores the days of contracts closed earlier.
+
+- Ages of findings, orders and dockside steps follow the program's own clock.
+
 - Power and water bill dial differences across months, agreements and stays.
   A missing month carries its units forward. Enter the opening with the first
   reading or record a vacant berth. The desk identifies an assumed zero start.

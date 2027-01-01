@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 from tests.cli_runner import database_path, flags, invoke_json, invoke_ok, ok, status_of
@@ -143,7 +145,10 @@ def test_audit_show_reads_one_record_back(cli_yard: dict[str, object]) -> None:
     assert payload["events"][0]["action"] == "owner.create"
 
 
-def test_demo_seed_gives_a_working_marina_in_one_command(tmp_path: Path):
+def test_demo_seed_gives_a_working_marina_in_one_command(
+    tmp_path: Path, desk_day: Callable[[date], None]
+):
+    desk_day(date(2026, 6, 10))
     db = tmp_path / "fresh.db"
     payload = invoke_ok(["demo", "seed"], db=db)
     assert payload["berths"] == 6

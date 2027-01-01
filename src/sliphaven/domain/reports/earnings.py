@@ -39,7 +39,7 @@ def _kept_plan_totals(connection: sqlite3.Connection, *, as_of: date | None) -> 
     inside an arrangement that is being kept. The second is not a chase, and treating
     it like one is how a marina loses a customer who was paying.
     """
-    day = as_of or date.today()
+    day = as_of or SystemClock().today()
     totals: dict[str, Money] = {}
     plans = PlanRepository(connection, SystemClock()).list_all()
     for plan in plans:

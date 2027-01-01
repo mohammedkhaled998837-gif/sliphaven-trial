@@ -60,7 +60,7 @@ def summary(context: AppContext, month: str | None) -> None:
     contracts = ContractRepository(context.connection, context.clock).for_billing(period)
     open_stays = context.connection.execute(
         "SELECT id FROM occupied_stays WHERE status<>'planned' AND arrival_date<? "
-        "AND service_end>=?",
+        "AND here_until>=?",
         (period.end.isoformat(), period.end.isoformat()),
     ).fetchall()
     windows = OccupancyRepository(context.connection, context.clock).windows(period)

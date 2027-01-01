@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from sliphaven.clock import Clock
+from sliphaven.clock import Clock, SystemClock
 from sliphaven.domain.store import UNIT_STEP
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
@@ -417,7 +417,7 @@ class OrderRow:
     @property
     def days_open(self) -> int:
         """How long the yard has been waiting: the only thing an open order is judged on."""
-        return (date.today() - self.order.ordered_on).days
+        return (SystemClock().today() - self.order.ordered_on).days
 
     @property
     def still_coming(self) -> float:

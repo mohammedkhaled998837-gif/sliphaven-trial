@@ -303,7 +303,7 @@ def test_old_sum_is_retained_until_explicit_review(raw_connection, clock, tmp_pa
         lines=[ChargeLine(ChargeKind.POWER, "Power", 350000, Money(20))],
     )
     db.commit()
-    assert apply_migrations(db, clock=clock) == [50]
+    assert apply_migrations(db, clock=clock) == [50, 51]
     desk_day(date(2026, 7, 8))
     file = tmp_path / "empty.db"
     before = power(file, "2026-05", 350)

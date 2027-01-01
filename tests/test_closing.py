@@ -89,13 +89,36 @@ def test_a_contract_without_a_deposit_closes_cleanly(
 
 
 def test_the_berth_is_free_after_closing(contract_with_deposit):
+    """Closing early frees the days that follow and leaves the days that were used."""
     from sliphaven.store.repositories.occupancy import OccupancyRepository
 
     connection, clock, contract = contract_with_deposit
-    close_contract(connection, clock, contract.id, on=date(2026, 11, 1), actor="ops")
-    windows = OccupancyRepository(connection, clock).windows(MAY)
-    assert [window.kind for window in windows] == ["contract"]
-    assert windows[0].status == "terminated"
+    occupancy = OccupancyRepository(connection, clock)
+    before = occupancy.windows(MAY)
+    close_contract(connection, clock, contract.id, on=date(2026, 8, 10), actor="ops")
+    assert occupancy.windows(MAY)[0].status == before[0].status == "active"
+    august = occupancy.windows(DateRange(date(2026, 8, 1), date(2026, 9, 1)))
+    assert [window.period.end for window in august] == [date(2026, 8, 11)]
+    assert occupancy.windows(DateRange(date(2026, 9, 1), date(2026, 10, 1))) == []
+
+
+def test_a_month_nobody_billed_can_still_be_billed_after_closing(contract_with_deposit):
+    """The days used before closing are owed; the days after it are not."""
+    connection, clock, contract = contract_with_deposit
+    close_contract(connection, clock, contract.id, on=date(2026, 8, 10), actor="ops")
+    repository = ContractRepository(connection, clock)
+    july = DateRange(date(2026, 7, 1), date(2026, 8, 1))
+    assert [item.id for item in repository.for_billing(july)] == [contract.id]
+    assert repository.for_billing(DateRange(date(2026, 9, 1), date(2026, 10, 1))) == []
+
+
+def test_a_closed_draft_never_used_its_berth(contract_with_deposit):
+    from sliphaven.store.repositories.occupancy import OccupancyRepository
+
+    connection, clock, contract = contract_with_deposit
+    connection.execute("UPDATE contracts SET status='draft' WHERE id=?", (contract.id,))
+    close_contract(connection, clock, contract.id, on=date(2026, 8, 10), actor="ops")
+    assert OccupancyRepository(connection, clock).windows(MAY) == []
 
 
 def _draft_invoice(connection: sqlite3.Connection, clock: FixedClock, contract_id: str):

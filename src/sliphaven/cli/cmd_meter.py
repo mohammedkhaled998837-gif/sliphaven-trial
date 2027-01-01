@@ -83,7 +83,7 @@ def record(
     note = "No earlier dial, counting from zero." if interval["previous"] is None else ""
     context.emit(
         {**_payload(reading), "used": interval["used"] / 1000, "note": note},
-        f"recorded {kwh} on {read_on}, used {interval['used'] / 1000:.3f} {note}",
+        f"recorded {kwh} kWh on {read_on}, used {interval['used'] / 1000:.3f} kWh. {note}".rstrip(),
     )
 
 

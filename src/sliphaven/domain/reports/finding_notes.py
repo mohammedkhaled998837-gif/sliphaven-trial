@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
 
-from sliphaven.clock import Clock
+from sliphaven.clock import Clock, SystemClock
 from sliphaven.spec.entities import Finding, FindingNote
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.inspections import FindingNoteRepository, FindingRepository
@@ -41,7 +40,7 @@ class ChaseRow:
         """The days since the last note, or None when nobody has ever written one."""
         if self.last_note is None:
             return None
-        return (date.today() - self.last_note.noted_on).days
+        return (SystemClock().today() - self.last_note.noted_on).days
 
 
 @dataclass(frozen=True, slots=True)

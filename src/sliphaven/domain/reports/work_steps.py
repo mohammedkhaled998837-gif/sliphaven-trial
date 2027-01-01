@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
 
-from sliphaven.clock import Clock
+from sliphaven.clock import Clock, SystemClock
 from sliphaven.spec.entities import WorkOrder, WorkStep
 from sliphaven.spec.enums import WorkOrderStatus
 from sliphaven.store.repositories.work_orders import WorkOrderRepository, WorkStepRepository
@@ -43,7 +42,7 @@ class OpenStepRow:
 
     @property
     def days_open(self) -> int:
-        return (date.today() - self.order.opened_on).days
+        return (SystemClock().today() - self.order.opened_on).days
 
 
 @dataclass(frozen=True, slots=True)

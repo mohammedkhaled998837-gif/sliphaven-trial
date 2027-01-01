@@ -235,5 +235,5 @@ def test_a_transient_stay_is_booked_checked_in_and_invoiced_from_the_command_lin
     assert payload["invoice"]["total_cents"] == 22500, payload
     invoices = json.loads(run_cli("invoice", "list", "--json", db=db).stdout)["invoices"]
     assert [(item["number"], item["total_cents"]) for item in invoices] == [
-        ("INV-2026-0001", 22500)
+        (f"INV-{invoices[0]['issued_on'][:4]}-0001", 22500)
     ]

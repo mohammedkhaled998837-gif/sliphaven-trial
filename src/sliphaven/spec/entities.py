@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from sliphaven.clock import SystemClock
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
 from sliphaven.spec.enums import (
@@ -369,7 +370,7 @@ class Finding:
     @property
     def days_open(self) -> int:
         """How long it has stood, or how long it took to close."""
-        end = self.closed_on or date.today()
+        end = self.closed_on or SystemClock().today()
         return (end - self.raised_on).days
 
 
