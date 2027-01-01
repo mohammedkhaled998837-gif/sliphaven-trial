@@ -7,7 +7,7 @@ schedule is left alone, because chasing somebody who is paying teaches them to s
 from __future__ import annotations
 
 from tests.cli_runner import flags, invoke_json, ok
-from tests.cli_yard import seasonal_args
+from tests.cli_yard import seasonal_args, sent_on_the_first
 
 
 def _plan_behind(cli_yard: dict[str, object]) -> str:
@@ -65,6 +65,7 @@ def test_a_dry_run_names_the_plan_without_writing(cli_yard: dict[str, object]) -
 def test_a_plan_that_was_paid_keeps_the_office_quiet(cli_yard: dict[str, object]) -> None:
     db = cli_yard["db"]
     number = _plan_behind(cli_yard)
+    sent_on_the_first(db)  # type: ignore[arg-type]
     owed = invoke_json(["report", "plans"], db=db)[1]["due_cents"]  # type: ignore[arg-type]
     ok(
         [

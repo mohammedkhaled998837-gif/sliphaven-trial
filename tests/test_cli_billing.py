@@ -15,7 +15,7 @@ from tests.cli_runner import (
     ok,
     status_of,
 )
-from tests.cli_yard import build_yard, live_contract, short_stay_args
+from tests.cli_yard import build_yard, live_contract, sent_on_the_first, short_stay_args
 
 
 @pytest.fixture()
@@ -87,6 +87,7 @@ def test_a_payment_above_the_balance_is_refused(yard: dict[str, object]) -> None
     invoice = invoke_json(["stay", "checkout", stay, "--on", "2026-06-04"], db=yard)[1]["invoice"][
         "id"
     ]
+    sent_on_the_first(database_path(yard))
     status, payload = invoke_json(
         flags("payment record", invoice=invoice, amount="999.00", method="card", on="2026-06-05"),
         db=yard,
@@ -123,6 +124,7 @@ def test_a_credit_note_can_be_issued_from_the_command_line(yard: dict[str, objec
     invoice = invoke_json(["invoice", "run", "--month", "2026-05"], db=yard)[1]["invoiced"][0][
         "invoice_id"
     ]
+    sent_on_the_first(database_path(yard))
     status, payload = invoke_json(
         [
             "invoice",

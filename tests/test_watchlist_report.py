@@ -7,7 +7,7 @@ answering is what turns a balance into a decision.
 from __future__ import annotations
 
 from tests.cli_runner import flags, invoke_json, ok
-from tests.cli_yard import seasonal_args
+from tests.cli_yard import seasonal_args, sent_on_the_first
 
 
 def _behind(cli_yard: dict[str, object], month: str = "2026-06") -> str:
@@ -33,6 +33,7 @@ def test_an_owner_with_an_unpaid_bill_is_on_the_list(cli_yard: dict[str, object]
 def test_an_owner_who_paid_is_not_on_the_list(cli_yard: dict[str, object]) -> None:
     db = cli_yard["db"]
     _behind(cli_yard)
+    sent_on_the_first(db)  # type: ignore[arg-type]
     number = str(invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"])  # type: ignore[arg-type]
     owed = invoke_json(["report", "watchlist"], db=db)[1]["accounts"][0]["owed_cents"]  # type: ignore[arg-type]
     ok(
