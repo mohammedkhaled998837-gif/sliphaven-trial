@@ -1275,7 +1275,7 @@ ledger.
 | command | what it does |
 | --- | --- |
 | `report meter-gap [--on DATE] [--days N]` | running contracts whose meter has not been read, with the allowance left unread |
-| `report occupancy --from DATE --to DATE` | occupied and capacity days per berth, with utilisation |
+| `report occupancy --from DATE --to DATE` | occupied, closed and capacity days per berth, with utilisation. A closed day counts as occupied, because the berth can't be let; `closed` says how many of the occupied days were only a closure, with no boat and no hold |
 | `report revenue (--month YYYY-MM | --from DATE --to DATE)` | revenue by charge kind and month |
 | `report aging --as-of DATE` | receivables in 0-30, 31-60, 61-90 and 90+ buckets |
 | `report ledger` | the trial balance, and whether it balances |

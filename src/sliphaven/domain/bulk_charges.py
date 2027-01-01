@@ -57,7 +57,9 @@ def parse_charge_sheet(text: str) -> list[ChargeRow]:
         raise ValidationError("the charge sheet is empty")
     missing = [name for name in COLUMNS if name not in reader.fieldnames]
     if missing:
-        raise ValidationError("the charge sheet is missing a column", missing=missing)
+        raise ValidationError(
+            f"the charge sheet is missing a column: {', '.join(missing)}", missing=missing
+        )
     rows: list[ChargeRow] = []
     for line, raw in enumerate(reader, start=2):
         invoice = (raw.get("invoice") or "").strip()

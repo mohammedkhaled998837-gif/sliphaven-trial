@@ -7,6 +7,12 @@ Changelog, and the project uses semantic versioning.
 
 ## [0.117.0] - 2027-01-01
 
+- `payment import` and `invoice charges` read a sheet that Excel saved as CSV UTF-8, and name the
+  column that is missing. A file in another encoding is refused with the way to save it.
+
+- `report occupancy` has a `closed` column: how many of the occupied days the berth was only
+  closed, with no boat on it. No other figure changes.
+
 - The same bank file can be imported twice. A payment that is on file already is skipped and
   counted, in the dry run too. Before, a part payment was booked again. `payment record` refuses
   a second payment with the same reference, day, method and amount unless `--again` is given.

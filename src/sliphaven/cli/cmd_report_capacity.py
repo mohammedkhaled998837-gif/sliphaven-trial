@@ -40,12 +40,13 @@ def occupancy(context: AppContext, start: date, end: date) -> None:
         dock.id: dock.code for dock in DockRepository(context.connection, context.clock).list_all()
     }
     body = listing(
-        ["dock", "berth", "occupied", "capacity", "utilisation"],
+        ["dock", "berth", "occupied", "closed", "capacity", "utilisation"],
         [
             [
                 docks.get(row.berth.dock_id, "?"),
                 row.berth.code,
                 str(row.occupied_days),
+                str(row.closed_days),
                 str(row.capacity_days),
                 percent(row.utilisation),
             ]
@@ -58,12 +59,14 @@ def occupancy(context: AppContext, start: date, end: date) -> None:
         {
             "period": str(period),
             "occupied_days": result.occupied_days,
+            "closed_days": result.closed_days,
             "capacity_days": result.capacity_days,
             "utilisation": str(result.utilisation),
             "berths": [
                 {
                     "berth": row.berth.code,
                     "occupied_days": row.occupied_days,
+                    "closed_days": row.closed_days,
                     "capacity_days": row.capacity_days,
                     "utilisation": str(row.utilisation),
                 }

@@ -8,6 +8,7 @@ spreadsheet and find it. Blank lines are ignored; a blank required cell is not.
 from __future__ import annotations
 
 import csv
+import io
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -24,16 +25,25 @@ class Row:
     values: dict[str, str]
 
 
-def read_rows(path: Path, required: Sequence[str]) -> Iterator[Row]:
-    """Yield the rows of ``path`` with the header checked against ``required``."""
+def read_sheet(path: Path) -> str:
+    """The text of a spreadsheet file, without the mark Excel puts at the start of one."""
     target = Path(path).expanduser()
     if not target.exists():
         raise StorageError("that file does not exist", path=str(target))
     try:
-        handle = target.open("r", encoding="utf-8-sig", newline="")
+        return target.read_bytes().decode("utf-8-sig")
     except OSError as exc:
         raise StorageError("cannot read that file", path=str(target), reason=str(exc)) from exc
-    with handle:
+    except UnicodeDecodeError as exc:
+        raise ValidationError(
+            "that file is not UTF-8. In Excel, save it as CSV UTF-8", path=str(target)
+        ) from exc
+
+
+def read_rows(path: Path, required: Sequence[str]) -> Iterator[Row]:
+    """Yield the rows of ``path`` with the header checked against ``required``."""
+    target = Path(path).expanduser()
+    with io.StringIO(read_sheet(target), newline="") as handle:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValidationError("that file has no header row", path=str(target))

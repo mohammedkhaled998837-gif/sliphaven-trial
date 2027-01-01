@@ -25,6 +25,8 @@ class BerthOccupancy:
     berth: Berth
     occupied_days: int
     capacity_days: int
+    #: Occupied days on which the berth was only closed, with nobody on it or holding it.
+    closed_days: int = 0
 
     @property
     def utilisation(self) -> Decimal:
@@ -39,6 +41,10 @@ class OccupancyReport:
     @property
     def occupied_days(self) -> int:
         return sum(row.occupied_days for row in self.rows)
+
+    @property
+    def closed_days(self) -> int:
+        return sum(row.closed_days for row in self.rows)
 
     @property
     def capacity_days(self) -> int:
@@ -94,11 +100,13 @@ def build_occupancy(
             if window.berth_id == berth.id
             or (window.berth_id is None and window.dock_id == berth.dock_id)
         ]
+        taken = occupied_days(mine, period)
         rows.append(
             BerthOccupancy(
                 berth=berth,
-                occupied_days=occupied_days(mine, period),
+                occupied_days=taken,
                 capacity_days=period.days if berth.is_bookable else 0,
+                closed_days=taken - occupied_days((w for w in mine if w.kind != "closure"), period),
             )
         )
     return OccupancyReport(period=period, rows=tuple(rows))

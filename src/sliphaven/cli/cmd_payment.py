@@ -372,8 +372,9 @@ def import_payments(context: AppContext, source: str, dry_run: bool) -> None:
 
     from sliphaven.cli.kit import table
     from sliphaven.domain.bulk_payments import parse_payment_sheet, post_payments
+    from sliphaven.domain.importing.csv_files import read_sheet
 
-    rows = parse_payment_sheet(Path(source).read_text())
+    rows = parse_payment_sheet(read_sheet(Path(source)))
     if any(row.received_on > context.clock.today() for row in rows):
         raise click.UsageError("a payment cannot be dated after today")
     result = post_payments(

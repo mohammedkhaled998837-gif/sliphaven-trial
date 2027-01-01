@@ -221,8 +221,9 @@ def charges(context: AppContext, source: str, on_day: date | None, dry_run: bool
     from pathlib import Path
 
     from sliphaven.domain.bulk_charges import apply_charges, parse_charge_sheet
+    from sliphaven.domain.importing.csv_files import read_sheet
 
-    rows = parse_charge_sheet(Path(source).read_text())
+    rows = parse_charge_sheet(read_sheet(Path(source)))
     result = apply_charges(
         context.connection,
         context.clock,

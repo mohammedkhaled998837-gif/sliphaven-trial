@@ -175,3 +175,49 @@ def test_the_same_payment_by_hand_is_asked_about(cli_yard, may_bill: str) -> Non
     assert status != 0 and "--again" in error
     ok([*args, "--again"], db=cli_yard)
     assert received(cli_yard) == 2
+
+
+def test_days_a_berth_is_only_closed_have_their_own_column(
+    cli_yard, codes, desk_day: Callable[[date], None]
+) -> None:
+    berth, other = codes
+    desk_day(date(2026, 6, 1))
+    ok(flags("stay create", **short_stay_args(cli_yard)), db=cli_yard)
+    week = {"start": "2026-06-01", "end": "2026-06-06", "reason": "painting"}
+    ok(flags("closure add", berth=berth, **week), db=cli_yard)
+    ok(flags("closure add", berth=other, **week), db=cli_yard)
+    args = flags("report occupancy", from_="2026-06-01", to="2026-06-11")
+    found = {row["berth"]: row for row in invoke_ok(args, db=cli_yard)["berths"]}
+    days = {code: (found[code]["occupied_days"], found[code]["closed_days"]) for code in codes}
+    assert days == {berth: (5, 2), other: (5, 5)}, "the visitor was there for three nights"
+
+
+@pytest.mark.parametrize(
+    ("command", "sheet"),
+    [
+        (
+            "payment import",
+            "invoice,amount,method,received_on,reference\nINV-2026-0001,300.00,transfer,"
+            "2026-06-02,René Lünd\n",
+        ),
+        (
+            "invoice charges",
+            "invoice,kind,description,amount\nINV-2026-0001,adjustment,Câble for René,12.00\n",
+        ),
+    ],
+)
+def test_a_sheet_that_excel_saved_is_read(
+    cli_yard, may_bill: str, tmp_path: Path, command: str, sheet: str
+) -> None:
+    path = tmp_path / "sheet.csv"
+    args = [*command.split(), "--from-file", str(path), "--dry-run"]
+    path.write_bytes(sheet.encode("utf-8-sig"))
+    assert "Ren\u00e9" in ok(args, db=cli_yard)
+
+    path.write_bytes(sheet.encode("cp1252"))
+    status, _, error = invoke_streams(args, db=cli_yard)
+    assert status != 0 and "save it as CSV UTF-8" in error
+
+    path.write_text(sheet.replace("amount", "sum"), encoding="utf-8")
+    status, _, error = invoke_streams(args, db=cli_yard)
+    assert status != 0 and "missing a column: amount" in error

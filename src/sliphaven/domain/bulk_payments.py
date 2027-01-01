@@ -88,7 +88,9 @@ def parse_payment_sheet(text: str) -> list[PaymentRow]:
         raise ValidationError("the payment sheet is empty")
     missing = [name for name in COLUMNS if name not in reader.fieldnames]
     if missing:
-        raise ValidationError("the payment sheet is missing a column", missing=missing)
+        raise ValidationError(
+            f"the payment sheet is missing a column: {', '.join(missing)}", missing=missing
+        )
     rows = [_row_from(line, raw) for line, raw in enumerate(reader, start=2)]
     if not rows:
         raise ValidationError("the payment sheet has no payments in it")
