@@ -2,7 +2,8 @@
 
 The office gets a transfer list from the bank and types the same twelve payments into the tool. This
 reads the list instead: every row is matched to an invoice before anything is written, so a
-statement with one line the marina cannot place is refused whole rather than half-posted.
+statement with one line the marina cannot place is refused whole rather than half-posted. A line
+that is on file already is left out and counted, so the same statement can be read again.
 """
 
 from __future__ import annotations
@@ -11,9 +12,10 @@ import csv
 import io
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from sliphaven.clock import Clock
+from sliphaven.domain.importing.on_file import OnFile
 from sliphaven.errors import NotFoundError, ValidationError
 from sliphaven.money import Money
 from sliphaven.store.connection import transaction
@@ -40,6 +42,7 @@ class BulkPaymentResult:
     posted: tuple[PaymentRow, ...]
     total: Money
     dry_run: bool
+    skipped: tuple[PaymentRow, ...] = ()
 
     @property
     def count(self) -> int:
@@ -63,7 +66,7 @@ def _row_from(line: int, raw: dict[str, str]) -> PaymentRow:
     if amount.cents <= 0:
         raise ValidationError("a payment must be positive", line=line, amount=str(amount))
     try:
-        received_on = date.fromisoformat((raw.get("received_on") or "").strip())
+        received_on = datetime.strptime((raw.get("received_on") or "").strip(), "%Y-%m-%d").date()
     except ValueError as wrong:
         raise ValidationError(
             "that is not a day", line=line, received_on=raw.get("received_on")
@@ -120,7 +123,16 @@ def post_payments(
     payments = PaymentRepository(connection, clock)
     with transaction(connection):
         connection.execute("SAVEPOINT payment_sheet")
+        on_file = OnFile(payments)
+        posted: list[PaymentRow] = []
+        skipped: list[PaymentRow] = []
         for row, invoice_id in resolved:
+            if on_file.holds(
+                invoice_id, row.amount, row.method, row.received_on, row.reference or None
+            ):
+                skipped.append(row)
+                continue
+            posted.append(row)
             payments.record(
                 invoice_id=invoice_id,
                 amount=row.amount,
@@ -133,7 +145,8 @@ def post_payments(
             connection.execute("ROLLBACK TO SAVEPOINT payment_sheet")
         connection.execute("RELEASE SAVEPOINT payment_sheet")
     return BulkPaymentResult(
-        posted=tuple(row for row, _id in resolved),
-        total=Money.sum(row.amount for row in rows),
+        posted=tuple(posted),
+        total=Money.sum(row.amount for row in posted),
         dry_run=dry_run,
+        skipped=tuple(skipped),
     )

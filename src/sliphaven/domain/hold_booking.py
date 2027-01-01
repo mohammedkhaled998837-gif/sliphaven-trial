@@ -16,7 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from sliphaven.clock import Clock
-from sliphaven.domain.availability import conflicts_with
+from sliphaven.domain.availability import conflicts_with, with_notes
 from sliphaven.errors import RuleViolation
 from sliphaven.spec.entities import BerthHold, Stay
 from sliphaven.store.connection import transaction
@@ -78,7 +78,7 @@ def book_held_berth(
     taken = conflicts_with(berth, hold.period, windows)
     if taken:
         raise RuleViolation(
-            "the berth was taken by somebody else while it was held",
+            with_notes("the berth was taken by somebody else while it was held", taken),
             berth=berth.code,
             from_date=hold.period.start.isoformat(),
             to_date=hold.period.end.isoformat(),

@@ -88,35 +88,18 @@ def _occupant(connection: sqlite3.Connection, berth_id: str, on: date) -> BerthO
     """The contract covering the day, or failing that the stay checked in on it."""
     row = connection.execute(
         """
-        SELECT 'contract' AS kind, c.id AS reference, c.owner_id AS owner_id,
-               o.name AS owner_name, c.vessel_id AS vessel_id, v.name AS vessel_name,
-               c.service_end AS until
-          FROM billable_contracts c
-          JOIN owners o ON o.id = c.owner_id
-          JOIN vessels v ON v.id = c.vessel_id
-         WHERE c.berth_id = ?
-           AND c.start_date <= ? AND c.service_end > ?
-         ORDER BY c.start_date DESC
+        SELECT u.kind AS kind, u.id AS reference, u.owner_id AS owner_id, o.name AS owner_name,
+               u.vessel_id AS vessel_id, v.name AS vessel_name, u.to_date AS until
+          FROM berth_use u
+          JOIN owners o ON o.id = u.owner_id
+          JOIN vessels v ON v.id = u.vessel_id
+         WHERE u.berth_id = ? AND u.status <> 'planned'
+           AND u.from_date <= ? AND u.here_until > ?
+         ORDER BY u.kind, u.from_date DESC
          LIMIT 1
         """,
         (berth_id, on.isoformat(), on.isoformat()),
     ).fetchone()
-    if row is None:
-        row = connection.execute(
-            """
-            SELECT 'stay' AS kind, s.id AS reference, s.owner_id AS owner_id,
-                   o.name AS owner_name, s.vessel_id AS vessel_id, v.name AS vessel_name,
-                   s.service_end AS until
-              FROM occupied_stays s
-              JOIN owners o ON o.id = s.owner_id
-              JOIN vessels v ON v.id = s.vessel_id
-             WHERE s.berth_id = ? AND s.status <> 'planned'
-               AND s.arrival_date <= ? AND s.here_until > ?
-             ORDER BY s.arrival_date DESC
-             LIMIT 1
-            """,
-            (berth_id, on.isoformat(), on.isoformat()),
-        ).fetchone()
     if row is None:
         return None
     return BerthOccupant(

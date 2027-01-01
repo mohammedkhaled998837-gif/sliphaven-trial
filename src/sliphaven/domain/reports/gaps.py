@@ -21,6 +21,7 @@ from sliphaven.spec.entities import Berth
 from sliphaven.spec.enums import BerthStatus, RateUnit, Season
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.docks import DockRepository
+from sliphaven.store.repositories.occupancy import OccupancyRepository
 from sliphaven.store.repositories.rate_plans import RatePlanRepository
 
 _DAYS_IN_RATE_MONTH = 30
@@ -66,28 +67,17 @@ class GapReport:
         return tuple(row for row in self.rows if row.gap_days > 0)
 
 
-def _booked_days(connection: sqlite3.Connection, period: DateRange) -> dict[str, list[date]]:
+def _booked_days(
+    connection: sqlite3.Connection, clock: Clock, period: DateRange
+) -> dict[str, list[date]]:
     """Every day each berth had a boat on it inside the window."""
-    rows = connection.execute(
-        "SELECT berth_id, start_date AS from_date, service_end AS to_date FROM billable_contracts "
-        "WHERE service_end > ? AND start_date < ? "
-        "UNION ALL "
-        "SELECT berth_id, arrival_date, service_end FROM occupied_stays "
-        "WHERE service_end > ? AND arrival_date < ?",
-        (
-            period.start.isoformat(),
-            period.end.isoformat(),
-            period.start.isoformat(),
-            period.end.isoformat(),
-        ),
-    ).fetchall()
     booked: dict[str, list[date]] = {}
-    for row in rows:
-        start = max(date.fromisoformat(str(row["from_date"])), period.start)
-        end = min(date.fromisoformat(str(row["to_date"])), period.end)
-        day = start
-        while day < end:
-            booked.setdefault(str(row["berth_id"]), []).append(day)
+    for window in OccupancyRepository(connection, clock).windows(period):
+        if window.kind not in ("contract", "stay") or window.berth_id is None:
+            continue
+        day = max(window.period.start, period.start)
+        while day < min(window.period.end, period.end):
+            booked.setdefault(window.berth_id, []).append(day)
             day += timedelta(days=1)
     return booked
 
@@ -111,7 +101,7 @@ def daily_rate(
 
 def build_gap_report(connection: sqlite3.Connection, clock: Clock, period: DateRange) -> GapReport:
     """Empty days per berth in the window, priced at the class tariff in force."""
-    booked = _booked_days(connection, period)
+    booked = _booked_days(connection, clock, period)
     docks = {dock.id: dock.code for dock in DockRepository(connection, clock).list_all()}
     rows: list[BerthGap] = []
     for berth in BerthRepository(connection, clock).list_all():

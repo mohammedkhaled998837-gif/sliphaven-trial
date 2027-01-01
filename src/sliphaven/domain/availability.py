@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 from sliphaven.domain.fit import FitPolicy, FitResult, evaluate_fit
 from sliphaven.errors import ValidationError
@@ -68,6 +69,18 @@ def conflicts_with(
         ):
             hits.append(window)
     return tuple(hits)
+
+
+def with_notes(message: str, conflicts: Iterable[OccupancyWindow]) -> str:
+    """The refusal, followed by what the desk can do about each boat in the way."""
+    return ". ".join([message, *(window.note for window in conflicts if window.note)])
+
+
+def days_ahead(period: DateRange, today: date) -> DateRange:
+    """The part of a booking a boat has still to use; one that has run out needs today."""
+    if period.end <= today:
+        return DateRange(today, today + timedelta(days=1))
+    return DateRange(max(period.start, today), period.end)
 
 
 def evaluate_availability(

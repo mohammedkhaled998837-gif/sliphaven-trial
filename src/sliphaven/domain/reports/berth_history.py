@@ -69,8 +69,9 @@ _HISTORY = """
         coalesce(sum(i.paid_cents+i.credited_cents),0) settled,
         coalesce(sum(i.outstanding),0) outstanding
  FROM contracts c JOIN owners o ON c.owner_id=o.id JOIN vessels v ON v.id=c.vessel_id
- LEFT JOIN balances i ON i.subject_kind='contract' AND i.subject_id=c.id
- WHERE c.berth_id=? GROUP BY c.id ORDER BY c.start_date
+ LEFT JOIN balances i ON i.subject_kind='contract' AND i.subject_id=c.id AND i.berth_id=?
+ WHERE c.berth_id=? OR c.id IN (SELECT id FROM berth_use WHERE berth_id=?)
+ GROUP BY c.id ORDER BY c.start_date
 """
 
 
@@ -81,7 +82,7 @@ def build_berth_history(
     berth = BerthRepository(connection, clock).get(berth_id)
     from sliphaven.store.money_days import movements
 
-    rows = movements(connection, _HISTORY, params=(berth.id,))
+    rows = movements(connection, _HISTORY, params=(berth.id,) * 3)
     return BerthHistory(
         berth=berth,
         seasons=tuple(

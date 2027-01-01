@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 
 from sliphaven.clock import Clock
-from sliphaven.domain.availability import conflicts_with
+from sliphaven.domain.availability import conflicts_with, days_ahead, with_notes
 from sliphaven.domain.fit import FitPolicy, evaluate_fit
 from sliphaven.errors import RuleViolation, ValidationError
 from sliphaven.spec.entities import Contract, Stay
@@ -96,15 +96,16 @@ def _require_usable(
             berth=berth.code,
             findings=[finding.code for finding in fit.findings],
         )
+    ahead = days_ahead(claim.period, clock.today())
     windows = [
         window
-        for window in OccupancyRepository(connection, clock).windows(claim.period)
+        for window in OccupancyRepository(connection, clock).windows(ahead)
         if not (window.kind == own_kind and window.ref_id == claim.id)
     ]
-    conflicts = conflicts_with(berth, claim.period, windows)
+    conflicts = conflicts_with(berth, ahead, windows)
     if conflicts:
         raise RuleViolation(
-            "the berth it would move to is taken for part of the period",
+            with_notes("the berth it would move to is taken for part of the period", conflicts),
             berth=berth.code,
             conflicts=[str(window.period) for window in conflicts],
         )

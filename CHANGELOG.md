@@ -7,6 +7,18 @@ Changelog, and the project uses semantic versioning.
 
 ## [0.117.0] - 2027-01-01
 
+- The same bank file can be imported twice. A payment that is on file already is skipped and
+  counted, in the dry run too. Before, a part payment was booked again. `payment record` refuses
+  a second payment with the same reference, day, method and amount unless `--again` is given.
+
+- A boat that is still checked in after its departure day holds its berth: `berth free`,
+  `report day`, check-in, activation, moves and holds know it, and the refusal names the boat and
+  the command that checks it out. The days it overstays count as occupied.
+
+- After a move, the months before it keep the old berth in `report occupancy`, `gaps`, `vacancy`,
+  `unread`, `meter-gap`, `berth-history` and `dock show`. A month with a move is split by day.
+  A move or a swap asks only whether the new berth is free from today on.
+
 - `healthcheck` reads the free space when the database is named without its folder,
   such as `./marina.db` on Windows.
 

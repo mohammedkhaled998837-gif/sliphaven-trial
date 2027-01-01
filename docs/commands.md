@@ -748,7 +748,7 @@ berth revenue overstated.
 
 | command | what it does |
 | --- | --- |
-| `payment record --invoice ID --amount MONEY --method TEXT --on DATE [--reference TEXT]` | settle part or all of an issued invoice |
+| `payment record --invoice ID --amount MONEY --method TEXT --on DATE [--reference TEXT] [--again]` | settle part or all of an issued invoice |
 | `payment list --invoice ID` | payments on one invoice |
 | `payment reverse PAYMENT --reason TEXT [--on DATE]` | take a payment back: a bounced cheque, a chargeback, a figure keyed twice |
 | `payment reverse-batch --reference TEXT --reason TEXT [--on DATE]` | take back every payment on one bank reference, as a returned deposit slip |
@@ -2023,6 +2023,11 @@ first, which is what the office would say out loud.
 The sheet has five columns: `invoice`, `amount`, `method`, `received_on`, `reference`. Every row is
 matched to an invoice before anything is written, so a statement with one line the marina cannot
 place is refused whole rather than half-posted.
+
+The same statement can be read again. A line whose invoice, amount, method, day and reference are
+on file already is left out and named, here and in `import payments`. Two equal lines in one
+statement are two payments. A payment that was reversed doesn't count as on file. `payment record`
+refuses a second payment with the same reference, day, method and amount unless `--again` is given.
 
 ## report payment-speed
 

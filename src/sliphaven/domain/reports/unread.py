@@ -17,7 +17,9 @@ from sliphaven.periods import DateRange
 _QUERY = """
 SELECT 'contract' AS kind, c.id AS subject_id, b.code AS berth, o.name AS owner
   FROM contract_terms c
-  JOIN berths b ON b.id = c.berth_id
+  JOIN berths b ON b.id = (SELECT u.berth_id FROM berth_use u
+                            WHERE u.id = c.id AND u.from_date < ?
+                            ORDER BY u.from_date DESC LIMIT 1)
   JOIN owners o ON o.id = c.owner_id
  WHERE date(?,'-1 day') BETWEEN c.since AND c.until_day
    AND c.start_date < ? AND c.agreed_end > ?
@@ -28,7 +30,9 @@ SELECT 'contract' AS kind, c.id AS subject_id, b.code AS berth, o.name AS owner
 UNION ALL
 SELECT 'stay' AS kind, s.id AS subject_id, b.code AS berth, o.name AS owner
   FROM occupied_stays s
-  JOIN berths b ON b.id = s.berth_id
+  JOIN berths b ON b.id = (SELECT u.berth_id FROM berth_use u
+                            WHERE u.id = s.id AND u.from_date < ?
+                            ORDER BY u.from_date DESC LIMIT 1)
   JOIN owners o ON o.id = s.owner_id
  WHERE s.arrival_date < ? AND s.service_end > ?
    AND NOT EXISTS (
@@ -62,8 +66,10 @@ def build_unread_report(connection: sqlite3.Connection, period: DateRange) -> Un
     params = (
         period.end.isoformat(),
         period.end.isoformat(),
+        period.end.isoformat(),
         period.start.isoformat(),
         period.start.isoformat(),
+        period.end.isoformat(),
         period.end.isoformat(),
         period.end.isoformat(),
         period.start.isoformat(),

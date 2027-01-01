@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sliphaven.clock import Clock
-from sliphaven.domain.availability import conflicts_with
+from sliphaven.domain.availability import conflicts_with, with_notes
 from sliphaven.domain.pricing.stays import extension_nights, quote_extension
 from sliphaven.errors import RuleViolation, ValidationError
 from sliphaven.money import Money
@@ -82,7 +82,7 @@ def extend_stay(
         conflicts = conflicts_with(berth, extension, windows)
         if conflicts:
             raise RuleViolation(
-                "the berth is taken for part of the extra nights",
+                with_notes("the berth is taken for part of the extra nights", conflicts),
                 berth=berth.code,
                 from_date=extension.start.isoformat(),
                 to_date=extension.end.isoformat(),

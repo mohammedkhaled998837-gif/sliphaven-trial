@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 
 from sliphaven.clock import Clock
-from sliphaven.domain.availability import conflicts_with
+from sliphaven.domain.availability import conflicts_with, with_notes
 from sliphaven.domain.fit import FitPolicy, evaluate_fit
 from sliphaven.domain.lifecycle import (
     CONTRACT_TRANSITIONS,
@@ -87,13 +87,15 @@ def _require_free(
         )
     windows = [
         window
-        for window in OccupancyRepository(connection, clock).windows(claim.period)
+        for window in OccupancyRepository(connection, clock).windows(
+            claim.period, due_today=own_kind == "stay"
+        )
         if not (window.kind == own_kind and window.ref_id == claim.id)
     ]
     conflicts = conflicts_with(berth, claim.period, windows)
     if conflicts:
         raise RuleViolation(
-            "that berth is already taken for part of the period",
+            with_notes("that berth is already taken for part of the period", conflicts),
             berth=berth.code,
             conflicts=[
                 {"kind": window.kind, "period": str(window.period), "status": window.status}

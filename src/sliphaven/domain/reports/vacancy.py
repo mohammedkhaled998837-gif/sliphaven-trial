@@ -58,27 +58,16 @@ class VacancyReport:
 
 
 def _holder(connection: sqlite3.Connection, berth_id: str, on: date) -> tuple[date | None, str]:
-    """The day the berth's current agreement ends, and who holds it."""
+    """The day the berth's current agreement ends, and who holds it.
+
+    A boat that should have left holds the berth for that day at least.
+    """
     row = connection.execute(
-        "SELECT service_end AS ends, 'contract' AS kind, "
-        "  (SELECT name FROM owners o JOIN contracts c2 ON c2.owner_id = o.id "
-        "    WHERE c2.id = contracts.id) AS who "
-        "FROM billable_contracts contracts WHERE berth_id = ? "
-        "  AND start_date <= ? AND service_end > ? "
-        "UNION ALL "
-        "SELECT service_end, 'stay', "
-        "  (SELECT name FROM owners o JOIN stays s2 ON s2.owner_id = o.id WHERE s2.id = stays.id) "
-        "FROM occupied_stays stays WHERE berth_id = ? "
-        "  AND arrival_date <= ? AND service_end > ? "
+        "SELECT max(u.to_date, date(?, '+1 day')) AS ends, o.name AS who "
+        "FROM berth_use u JOIN owners o ON o.id = u.owner_id "
+        "WHERE u.berth_id = ? AND u.from_date <= ? AND u.here_until > ? "
         "ORDER BY ends LIMIT 1",
-        (
-            berth_id,
-            on.isoformat(),
-            on.isoformat(),
-            berth_id,
-            on.isoformat(),
-            on.isoformat(),
-        ),
+        (on.isoformat(), berth_id, on.isoformat(), on.isoformat()),
     ).fetchone()
     if row is None:
         return None, ""

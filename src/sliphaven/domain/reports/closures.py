@@ -97,10 +97,12 @@ def build_closures_ahead(
             where = f"berth {codes.get(closure.berth_id or '', '?')}"
             covered = [berth for berth in berths.list_all() if berth.id == closure.berth_id]
         ids = {berth.id for berth in covered}
-        booked = sum(
-            1
-            for window in windows.windows(closure.period)
-            if window.kind in ("contract", "stay") and window.berth_id in ids
+        booked = len(
+            {
+                window.ref_id
+                for window in windows.windows(closure.period)
+                if window.kind in ("contract", "stay") and window.berth_id in ids
+            }
         )
         rows.append(ClosureRow(closure=closure, where=where, berths=len(covered), booked=booked))
     rows.sort(key=lambda row: (row.starts, row.where))

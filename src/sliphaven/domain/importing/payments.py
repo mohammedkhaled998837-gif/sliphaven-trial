@@ -9,6 +9,9 @@ A row that cannot be applied is reported with its line number and left alone: an
 import that stopped at the first bad row would leave an operator reconciling by
 hand anyway. The file runs in one transaction, so a refusal part way through
 leaves nothing half-written.
+
+Last week's file can be imported again: a row that is on file already is counted, not
+posted a second time.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from pathlib import Path
 
 from sliphaven.clock import Clock
 from sliphaven.domain.importing.csv_files import parse_day, read_rows
+from sliphaven.domain.importing.on_file import OnFile
 from sliphaven.domain.importing.result import ImportResult, RowFailure
 from sliphaven.domain.importing.runner import run_import
 from sliphaven.errors import NotFoundError, SliphavenError, ValidationError
@@ -49,7 +53,7 @@ def import_payments(
         connection,
         kind="payment",
         dry_run=dry_run,
-        work=lambda: (*_apply_rows(payments, path, actor, open_invoices), 0),
+        work=lambda: _apply_rows(payments, path, actor, open_invoices),
     )
 
 
@@ -58,25 +62,34 @@ def _apply_rows(
     path: Path,
     actor: str,
     open_invoices: dict[str, Invoice],
-) -> tuple[list[str], list[RowFailure]]:
+) -> tuple[list[str], list[RowFailure], int]:
     created: list[str] = []
     failures: list[RowFailure] = []
+    seen = OnFile(payments)
+    skipped = 0
     for row in read_rows(path, COLUMNS):
         try:
             invoice = match_invoice(row.values["reference"], open_invoices)
+            amount = Money.parse(row.values["amount"])
+            method = row.values.get("method", "").strip() or DEFAULT_METHOD
+            received_on = parse_day(row.values["date"])
+            reference = row.values["reference"].strip() or None
+            if seen.holds(invoice.id, amount, method, received_on, reference):
+                skipped += 1
+                continue
             payment = payments.record(
                 invoice_id=invoice.id,
-                amount=Money.parse(row.values["amount"]),
-                method=row.values.get("method", "").strip() or DEFAULT_METHOD,
-                received_on=parse_day(row.values["date"]),
-                reference=row.values["reference"].strip() or None,
+                amount=amount,
+                method=method,
+                received_on=received_on,
+                reference=reference,
                 actor=actor,
             )
         except SliphavenError as error:
             failures.append(RowFailure(line=row.line, reason=error.message, code=error.code))
             continue
         created.append(payment.id)
-    return created, failures
+    return created, failures, skipped
 
 
 def match_invoice(reference: str, open_invoices: dict[str, Invoice]) -> Invoice:

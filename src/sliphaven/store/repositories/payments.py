@@ -65,6 +65,29 @@ class PaymentRepository(Audited):
         ).fetchone()
         return excess <= int(row[0])
 
+    def on_file(
+        self,
+        invoice_id: str,
+        *,
+        amount: Money,
+        method: str,
+        received_on: date,
+        reference: str | None,
+    ) -> int:
+        """How many standing payments already say exactly this. A reversed one doesn't count."""
+        row = self._connection.execute(
+            "SELECT count(*) AS found FROM payments WHERE invoice_id=? AND amount_cents=?"
+            " AND method=? AND received_on=? AND coalesce(reference,'')=? AND reversed_on IS NULL",
+            (
+                invoice_id,
+                amount.cents,
+                method.strip(),
+                received_on.isoformat(),
+                (reference or "").strip(),
+            ),
+        ).fetchone()
+        return integer(row, "found")
+
     def record(
         self,
         *,

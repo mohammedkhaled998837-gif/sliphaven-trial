@@ -88,10 +88,9 @@ def opening_mark(
         raise ValidationError("a dial cannot be negative")
     if subject is None:
         occupied = db.execute(
-            "SELECT 1 FROM billable_contracts WHERE berth_id=? AND start_date<=? AND service_end>? "
-            "UNION ALL SELECT 1 FROM occupied_stays WHERE berth_id=? AND arrival_date<=? "
-            "AND service_end>? AND status<>'planned'",
-            (berth, day.isoformat(), day.isoformat()) * 2,
+            "SELECT 1 FROM berth_use WHERE berth_id=? AND from_date<=? AND here_until>? "
+            "AND status<>'planned'",
+            (berth, day.isoformat(), day.isoformat()),
         ).fetchone()
         if occupied:
             raise ValidationError("the berth is occupied. Record the dial against its agreement")

@@ -13,6 +13,7 @@
     "tests/test_berth_holds.py": 10,
     "tests/test_berth_mix.py": 5,
     "tests/test_berth_money.py": 4,
+    "tests/test_berth_of_each_day.py": 7,
     "tests/test_berth_remeasure.py": 6,
     "tests/test_berth_swap.py": 9,
     "tests/test_berth_view.py": 3,

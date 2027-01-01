@@ -98,13 +98,9 @@ def _counts(connection: sqlite3.Connection, today: date) -> dict[str, float]:
 def _occupied(connection: sqlite3.Connection, stamp: str) -> int:
     """Berths holding a vessel today: a running contract or a live stay."""
     row = connection.execute(
-        "SELECT count(*) AS occupied FROM ("
-        "  SELECT berth_id FROM contracts"
-        "   WHERE status = 'active' AND start_date <= ? AND end_date > ?"
-        "  UNION SELECT berth_id FROM stays"
-        "   WHERE status IN ('planned', 'checked_in')"
-        "     AND arrival_date <= ? AND departure_date > ?)",
-        (stamp, stamp, stamp, stamp),
+        "SELECT count(DISTINCT berth_id) AS occupied FROM berth_use"
+        " WHERE from_date <= ? AND here_until > ?",
+        (stamp, stamp),
     ).fetchone()
     return int(row["occupied"])
 

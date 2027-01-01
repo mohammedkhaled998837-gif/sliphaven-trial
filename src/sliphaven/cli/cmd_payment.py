@@ -13,6 +13,7 @@ from sliphaven.domain.payment_book import book_lines, read_book
 from sliphaven.domain.receipts import build_receipt, receipt_text
 from sliphaven.domain.refunds import refund_invoice
 from sliphaven.domain.reversal import reverse_batch, reverse_payment
+from sliphaven.errors import ConflictError
 from sliphaven.money import Money
 from sliphaven.spec.entities import Payment
 from sliphaven.store.repositories import resolve
@@ -34,6 +35,7 @@ def register(root: click.Group) -> None:
 @click.option("--method", required=True, help="How it was paid: card, transfer, cash.")
 @click.option("--on", "received_on", required=True, type=EventDay())
 @click.option("--reference", default=None)
+@click.option("--again", is_flag=True, help="It is a second payment that only looks the same.")
 @click.pass_obj
 def record(
     context: AppContext,
@@ -42,10 +44,24 @@ def record(
     method: str,
     received_on: date,
     reference: str | None,
+    again: bool,
 ) -> None:
     """Record a payment and post the cash side to the ledger."""
     invoice = resolve.invoice(context.connection, context.clock, invoice_id)
-    payment_record = PaymentRepository(context.connection, context.clock).record(
+    payments = PaymentRepository(context.connection, context.clock)
+    if (
+        reference
+        and not again
+        and payments.on_file(
+            invoice.id, amount=amount, method=method, received_on=received_on, reference=reference
+        )
+    ):
+        raise ConflictError(
+            f"{amount} with that reference is already on {invoice.number} for {received_on}. "
+            "Add --again if it really came twice",
+            invoice=invoice.number,
+        )
+    payment_record = payments.record(
         invoice_id=invoice.id,
         amount=amount,
         method=method,
@@ -393,11 +409,17 @@ def import_payments(context: AppContext, source: str, dry_run: bool) -> None:
                 }
                 for row in result.posted
             ],
+            "skipped": [row.line for row in result.skipped],
         },
         body
         + (
             f"\n{result.count} payment(s), {result.total} in total, nothing written (dry run)"
             if result.dry_run
             else f"\n{result.count} payment(s), {result.total} in total, posted"
+        )
+        + (
+            f"\nalready on file, left out: line {', '.join(str(r.line) for r in result.skipped)}"
+            if result.skipped
+            else ""
         ),
     )

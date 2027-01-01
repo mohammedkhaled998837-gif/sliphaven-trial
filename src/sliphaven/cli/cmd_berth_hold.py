@@ -8,7 +8,7 @@ import click
 
 from sliphaven.cli.cmd_stay import stay_payload
 from sliphaven.cli.kit import AppContext, DateParam, table
-from sliphaven.domain.availability import conflicts_with
+from sliphaven.domain.availability import conflicts_with, with_notes
 from sliphaven.domain.hold_booking import book_held_berth
 from sliphaven.errors import RuleViolation
 from sliphaven.periods import DateRange
@@ -75,7 +75,7 @@ def add(
     taken = conflicts_with(berths.get(record.id), period, windows)
     if taken:
         raise RuleViolation(
-            "that berth is already spoken for over those days",
+            with_notes("that berth is already spoken for over those days", taken),
             berth=record.code,
             from_date=period.start.isoformat(),
             to_date=period.end.isoformat(),

@@ -14,9 +14,10 @@ import sqlite3
 from dataclasses import dataclass
 
 from sliphaven.clock import Clock
-from sliphaven.domain.availability import conflicts_with
+from sliphaven.domain.availability import conflicts_with, days_ahead, with_notes
 from sliphaven.domain.fit import FitPolicy, evaluate_fit
 from sliphaven.errors import RuleViolation, ValidationError
+from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Contract, Stay
 from sliphaven.spec.enums import ContractStatus, StayStatus
 from sliphaven.store.connection import transaction
@@ -186,7 +187,7 @@ def _windows_between(
     occupancy = OccupancyRepository(connection, clock)
     windows: list[OccupancyWindow] = []
     for record in records:
-        for window in occupancy.windows(record.period):
+        for window in occupancy.windows(days_ahead(record.period, clock.today())):
             if window.kind == kind and window.ref_id in trading:
                 continue
             if window in windows:
@@ -199,7 +200,7 @@ def _check_side(
     connection: sqlite3.Connection,
     clock: Clock,
     vessel_id: str,
-    period: object,
+    period: DateRange,
     target_id: str,
     policy: FitPolicy,
     tide_mm: int,
@@ -216,10 +217,10 @@ def _check_side(
             vessel=vessel.name,
             findings=[finding.code for finding in fit.findings],
         )
-    conflicts = conflicts_with(berth, period, windows)  # type: ignore[arg-type]
+    conflicts = conflicts_with(berth, days_ahead(period, clock.today()), windows)
     if conflicts:
         raise RuleViolation(
-            "the berth it would trade into is taken for part of the period",
+            with_notes("the berth it would trade into is taken for part of the period", conflicts),
             berth=berth.code,
             conflicts=[str(window.period) for window in conflicts],
         )
@@ -281,7 +282,7 @@ def _other_windows(
     occupancy = OccupancyRepository(connection, clock)
     windows: list[OccupancyWindow] = []
     for record in (first, second):
-        for window in occupancy.windows(record.period):
+        for window in occupancy.windows(days_ahead(record.period, clock.today())):
             if window.kind == "contract" and window.ref_id in trading:
                 continue
             if window in windows:
@@ -310,10 +311,10 @@ def _require_usable(
             vessel=vessel.name,
             findings=[finding.code for finding in fit.findings],
         )
-    conflicts = conflicts_with(berth, record.period, windows)
+    conflicts = conflicts_with(berth, days_ahead(record.period, clock.today()), windows)
     if conflicts:
         raise RuleViolation(
-            "the berth it would trade into is taken for part of the period",
+            with_notes("the berth it would trade into is taken for part of the period", conflicts),
             berth=berth.code,
             conflicts=[str(window.period) for window in conflicts],
         )

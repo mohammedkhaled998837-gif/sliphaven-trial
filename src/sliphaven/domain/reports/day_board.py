@@ -9,7 +9,7 @@ change them.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from sliphaven.clock import Clock
@@ -18,6 +18,7 @@ from sliphaven.domain.fit import FitPolicy
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Berth, Stay, WorkOrder
 from sliphaven.spec.enums import StayStatus, WorkOrderStatus
+from sliphaven.store.repositories.berth_days import berth_moves, berths_on
 from sliphaven.store.repositories.stays import StayRepository
 from sliphaven.store.repositories.work_orders import WorkOrderRepository
 
@@ -43,16 +44,17 @@ def build_day_board(
 ) -> DayBoard:
     """Everything the office has to act on for one day."""
     stays = StayRepository(connection, clock)
+    moves = berth_moves(connection)
     planned = stays.list_all(status=StayStatus.PLANNED)
     afloat = [
-        stay
+        replace(stay, berth_id=berths_on(moves.get(stay.id, []), stay.berth_id, day)[0])
         for stay in stays.list_all()
         if stay.status in (StayStatus.CHECKED_IN, StayStatus.CHECKED_OUT)
         and (stay.checked_out_on is None or stay.checked_out_on > day)
     ]
     arriving = tuple(stay for stay in planned if stay.period.start == day)
     leaving = tuple(stay for stay in afloat if stay.period.end <= day)
-    in_house = tuple(stay for stay in afloat if stay.period.start <= day < stay.period.end)
+    in_house = tuple(stay for stay in afloat if stay.period.start <= day and stay.period.end != day)
     tonight = DateRange(day, date.fromordinal(day.toordinal() + 1))
     free = tuple(row.berth for row in free_berths(connection, clock, tonight, policy))
     due = tuple(

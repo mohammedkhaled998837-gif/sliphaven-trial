@@ -70,10 +70,10 @@ CHECKS: tuple[Check, ...] = (
         summary="no berth holds two running contracts at the same time",
         sql=(
             "SELECT a.id AS left_contract, b.id AS right_contract, a.berth_id "
-            "FROM contracts a JOIN contracts b "
+            "FROM berth_use a JOIN berth_use b "
             "ON a.berth_id = b.berth_id AND a.id < b.id "
-            "WHERE a.status = ? AND b.status = ? "
-            "AND a.start_date < b.end_date AND b.start_date < a.end_date"
+            "WHERE a.kind = 'contract' AND b.kind = 'contract' AND a.status = ? AND b.status = ? "
+            "AND a.from_date < b.to_date AND b.from_date < a.to_date"
         ),
         params=(_ACTIVE_CONTRACT, _ACTIVE_CONTRACT),
     ),
@@ -82,10 +82,11 @@ CHECKS: tuple[Check, ...] = (
         summary="no berth holds two live stays at the same time",
         sql=(
             "SELECT a.id AS left_stay, b.id AS right_stay, a.berth_id "
-            "FROM stays a JOIN stays b "
+            "FROM berth_use a JOIN berth_use b "
             "ON a.berth_id = b.berth_id AND a.id < b.id "
-            "WHERE a.status IN (?, ?) AND b.status IN (?, ?) "
-            "AND a.arrival_date < b.departure_date AND b.arrival_date < a.departure_date"
+            "WHERE a.kind = 'stay' AND b.kind = 'stay' "
+            "AND a.status IN (?, ?) AND b.status IN (?, ?) "
+            "AND a.from_date < b.to_date AND b.from_date < a.to_date"
         ),
         params=(*_LIVE_STAYS, *_LIVE_STAYS),
     ),
