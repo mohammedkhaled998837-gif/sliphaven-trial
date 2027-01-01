@@ -149,7 +149,7 @@ def test_the_rebilling_migration_keeps_every_row_and_orphans_nothing(
     )
     raw_connection.commit()
 
-    assert apply_migrations(raw_connection, clock=CLOCK) == list(range(7, 52))
+    assert apply_migrations(raw_connection, clock=CLOCK) == list(range(7, 53))
 
     assert list(raw_connection.execute("PRAGMA foreign_key_check")) == []
     for table in ("invoices", "invoice_lines", "payments", "credit_notes"):

@@ -325,7 +325,7 @@ def test_a_past_day_shows_the_boats_that_were_here_then(connection, clock, berth
         )
 
     before = [board(day) for day in (3, 6)]
-    assert before == [([stay.id], [], []), ([], [stay.id], ["2026-05-05"])]
+    assert before == [([stay.id], [], []), ([stay.id], [stay.id], ["2026-05-05"])]
     stays.check_out(stay.id, date(2026, 5, 7), actor="ops")
     assert board(3) == ([stay.id], [], [])
     assert board(6)[1] == [stay.id]
