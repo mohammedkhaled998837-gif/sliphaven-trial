@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from tests.cli_runner import database_path, flags, invoke_json, invoke_ok, ok
-from tests.cli_yard import live_contract
+from tests.cli_yard import live_contract, sent_on_the_first
 
 
 def test_invoices_export_as_csv(cli_yard: dict[str, object], tmp_path: Path) -> None:
@@ -28,6 +28,7 @@ def test_an_owner_statement_exports_with_a_running_balance(
     invoice = invoke_json(["invoice", "run", "--month", "2026-05"], db=cli_yard)[1]["invoiced"][0][
         "invoice_id"
     ]
+    sent_on_the_first(database_path(cli_yard))
     ok(
         flags(
             "payment record", invoice=invoice, amount="240.00", method="transfer", on="2026-05-12"

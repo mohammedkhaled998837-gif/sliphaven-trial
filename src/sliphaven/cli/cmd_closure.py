@@ -11,6 +11,7 @@ from sliphaven.domain.reports.impact import preview_closure
 from sliphaven.errors import ValidationError
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Closure
+from sliphaven.store.repositories import resolve
 from sliphaven.store.repositories.closures import ClosureRepository
 
 
@@ -41,6 +42,7 @@ def add(
     """Close one berth or one dock for a window."""
     if (berth_id is None) == (dock_id is None):
         raise ValidationError("pass exactly one of --berth or --dock")
+    berth_id, dock_id = resolve.place(context.connection, context.clock, berth_id, dock_id)
     record = ClosureRepository(context.connection, context.clock).create(
         berth_id=berth_id,
         dock_id=dock_id,
@@ -67,6 +69,7 @@ def impact(
     """Show which contracts and stays a proposed closure would disturb."""
     if (berth_id is None) == (dock_id is None):
         raise ValidationError("pass exactly one of --berth or --dock")
+    berth_id, dock_id = resolve.place(context.connection, context.clock, berth_id, dock_id)
     result = preview_closure(
         context.connection,
         context.clock,
@@ -74,6 +77,7 @@ def impact(
         berth_id=berth_id,
         dock_id=dock_id,
     )
+    codes = resolve.place_codes(context.connection, context.clock)
     body = (
         table(
             ["kind", "reference", "berth", "from", "to", "status"],
@@ -81,7 +85,7 @@ def impact(
                 [
                     claim.kind,
                     claim.reference,
-                    claim.berth_id,
+                    codes.get(claim.berth_id, claim.berth_id),
                     claim.period.start.isoformat(),
                     claim.period.end.isoformat(),
                     claim.status,
@@ -117,13 +121,14 @@ def impact(
 def list_closures(context: AppContext) -> None:
     """List closures."""
     records = ClosureRepository(context.connection, context.clock).list_all()
+    codes = resolve.place_codes(context.connection, context.clock)
     body = table(
         ["id", "berth", "dock", "from", "to", "reason"],
         [
             [
                 r.id,
-                r.berth_id or "-",
-                r.dock_id or "-",
+                codes.get(r.berth_id or "", "-"),
+                codes.get(r.dock_id or "", "-"),
                 r.period.start.isoformat(),
                 r.period.end.isoformat(),
                 r.reason,
@@ -178,7 +183,8 @@ def extend(context: AppContext, closure_id: str, new_end: date | None, days: int
         current = repository.get(closure_id)
         new_end = date.fromordinal(current.period.end.toordinal() + int(days or 0))
     record = repository.extend(closure_id, new_end, actor=context.require_actor())
-    where = record.berth_id or record.dock_id or "?"
+    codes = resolve.place_codes(context.connection, context.clock)
+    where = codes.get(record.berth_id or record.dock_id or "", "?")
     context.emit(
         {
             "id": record.id,

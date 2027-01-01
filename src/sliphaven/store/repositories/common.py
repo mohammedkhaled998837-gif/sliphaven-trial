@@ -18,6 +18,7 @@ from sliphaven.clock import Clock
 from sliphaven.errors import StorageError, ValidationError
 from sliphaven.ids import new_id
 from sliphaven.periods import DateRange
+from sliphaven.spec.entities import Invoice
 from sliphaven.store.repositories.tables import TABLE_COLUMNS
 
 
@@ -311,6 +312,15 @@ def totals_by_subject(
         (period.start.isoformat(), period.end.isoformat()),
     ).fetchall()
     return {text(row, "subject"): integer(row, "total") for row in rows}
+
+
+def require_bill_issued(invoice: Invoice, day: date) -> None:
+    """Nothing can settle or reduce a bill before the day it was issued."""
+    if invoice.issued_on and day < invoice.issued_on:
+        raise ValidationError(
+            f"{invoice.number} was issued on {invoice.issued_on}, so nothing against it can be "
+            f"dated {day}. Use --on {invoice.issued_on} or later"
+        )
 
 
 def require_billable_agreement(

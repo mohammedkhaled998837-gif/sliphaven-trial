@@ -22,6 +22,7 @@ from sliphaven.store.repositories.common import (
     insert_row,
     integer,
     require_actor,
+    require_bill_issued,
     text,
 )
 from sliphaven.store.repositories.invoices import InvoiceRepository
@@ -74,6 +75,7 @@ class CreditNoteRepository(Audited):
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
+        require_bill_issued(invoice, issued_on)
         lines = self._invoices.lines_for(invoice_id)
         if unused_berth_days:
             revenue_kind = ChargeKind.BERTH

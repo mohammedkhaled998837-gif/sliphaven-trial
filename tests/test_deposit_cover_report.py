@@ -7,7 +7,7 @@ case it was taken for.
 from __future__ import annotations
 
 from tests.cli_runner import flags, invoke_json, ok
-from tests.cli_yard import seasonal_args
+from tests.cli_yard import seasonal_args, sent_on_the_first
 
 
 def _contract_holding(cli_yard: dict[str, object], held: str = "500.00") -> tuple[str, str]:
@@ -17,6 +17,7 @@ def _contract_holding(cli_yard: dict[str, object], held: str = "500.00") -> tupl
     contract = str(invoke_json(["contract", "list"], db=db)[1]["contracts"][0]["id"])  # type: ignore[arg-type]
     ok(["contract", "activate", contract], db=db)  # type: ignore[arg-type]
     ok(["invoice", "run", "--month", "2026-06"], db=db)  # type: ignore[arg-type]
+    sent_on_the_first(db)  # type: ignore[arg-type]
     ok(
         ["contract", "deposit", "take", contract, "--amount", held, "--on", "2026-05-02"],
         db=db,  # type: ignore[arg-type]
@@ -42,6 +43,7 @@ def test_a_contract_with_nothing_held_is_left_off(cli_yard: dict[str, object]) -
     contract = str(invoke_json(["contract", "list"], db=db)[1]["contracts"][0]["id"])  # type: ignore[arg-type]
     ok(["contract", "activate", contract], db=db)  # type: ignore[arg-type]
     ok(["invoice", "run", "--month", "2026-06"], db=db)  # type: ignore[arg-type]
+    sent_on_the_first(db)  # type: ignore[arg-type]
     payload = invoke_json(["report", "deposit-cover"], db=db)[1]  # type: ignore[arg-type]
     assert payload["count"] == 0
 

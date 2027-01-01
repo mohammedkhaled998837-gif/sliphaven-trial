@@ -10,6 +10,7 @@ from sliphaven.errors import ConflictError, NotFoundError, ValidationError
 from sliphaven.ids import new_id
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import WaterReading
+from sliphaven.store.repositories.berth_days import require_berth_of_agreement
 from sliphaven.store.repositories.common import (
     Audited,
     integer,
@@ -75,6 +76,13 @@ class WaterReadingRepository(Audited):
             contract_id=contract_id,
             stay_id=stay_id,
             read_on=read_on,
+        )
+        require_berth_of_agreement(
+            self._connection,
+            contract_id=contract_id,
+            stay_id=stay_id,
+            berth_id=berth_id,
+            day=read_on,
         )
         if self._row(
             "SELECT 1 FROM water_readings WHERE berth_id = ? AND read_on = ? "

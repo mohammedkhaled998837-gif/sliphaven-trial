@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from tests.cli_runner import database_path, flags, invoke_json, invoke_ok, invoke_streams, ok
-from tests.cli_yard import billed_contract, live_contract, short_stay_args
+from tests.cli_yard import billed_contract, live_contract, sent_on_the_first, short_stay_args
 
 
 def test_the_owner_statement_carries_the_deposit(cli_yard: dict[str, object], tmp_path: Path):
@@ -232,6 +232,7 @@ def test_an_invoice_is_named_by_its_number(cli_yard: dict[str, object]) -> None:
     contract = live_contract(database_path(cli_yard), cli_yard)
     ok(["invoice", "run", "--month", "2026-05"], db=cli_yard)
     number = invoke_json(["invoice", "list"], db=cli_yard)[1]["invoices"][0]["number"]
+    sent_on_the_first(database_path(cli_yard))
     shown = invoke_json(["invoice", "show", number], db=cli_yard)[1]
     assert shown["number"] == number
     ok(

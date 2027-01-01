@@ -16,7 +16,7 @@ from sliphaven.domain.pricing.stays import quote_stay
 from sliphaven.errors import ValidationError
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Stay
-from sliphaven.spec.enums import StayStatus
+from sliphaven.spec.enums import ChargeKind, StayStatus
 from sliphaven.store.repositories import resolve
 from sliphaven.store.repositories.marinas import MarinaRepository
 from sliphaven.store.repositories.stays import StayRepository
@@ -154,7 +154,18 @@ def checkout(context: AppContext, stay_id: str, on: date) -> None:
     }
     context.emit(
         payload,
-        f"stay {result.stay.id} closed; invoice {result.invoice.number} for {result.invoice.total}",
+        f"stay {result.stay.id} closed; invoice {result.invoice.number} for {result.invoice.total}"
+        + _late_days_note(result.stay, [line.kind for line in result.lines]),
+    )
+
+
+def _late_days_note(record: Stay, billed: list[ChargeKind]) -> str:
+    late = (record.checked_out_on - record.period.end).days if record.checked_out_on else 0
+    if late <= 0 or ChargeKind.LATE_DEPARTURE in billed:
+        return ""
+    return (
+        f"\n{late} day(s) past the booked departure were not charged; "
+        "`marina set late_departure_cents_per_day` sets the charge"
     )
 
 

@@ -7,6 +7,7 @@ and the money still out in the same row.
 from __future__ import annotations
 
 import csv
+from datetime import date
 from pathlib import Path
 
 from tests.cli_runner import invoke_json
@@ -27,11 +28,12 @@ def test_the_sheet_covers_the_months_asked_for(cli_yard: dict[str, object], tmp_
 
 
 def test_a_billed_month_carries_its_unpaid_money(
-    cli_yard: dict[str, object], tmp_path: Path
+    cli_yard: dict[str, object], tmp_path: Path, desk_day
 ) -> None:
     from tests.cli_yard import billed_contract
 
     billed_contract(cli_yard["db"], cli_yard, "2026-05")  # type: ignore[arg-type]
+    desk_day(date(2026, 6, 10))
     out = tmp_path / "speed.csv"
     payload = invoke_json(
         ["export", "payment-speed", "--months", "2", "--out", str(out)], db=cli_yard["db"]

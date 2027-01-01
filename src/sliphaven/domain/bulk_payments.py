@@ -117,14 +117,9 @@ def post_payments(
                 "no invoice with that number", line=row.line, invoice=row.invoice
             ) from missing
         resolved.append((row, found.id))
-    if dry_run:
-        return BulkPaymentResult(
-            posted=tuple(row for row, _id in resolved),
-            total=Money.sum(row.amount for row in rows),
-            dry_run=True,
-        )
     payments = PaymentRepository(connection, clock)
     with transaction(connection):
+        connection.execute("SAVEPOINT payment_sheet")
         for row, invoice_id in resolved:
             payments.record(
                 invoice_id=invoice_id,
@@ -134,8 +129,11 @@ def post_payments(
                 reference=row.reference or None,
                 actor=actor,
             )
+        if dry_run:
+            connection.execute("ROLLBACK TO SAVEPOINT payment_sheet")
+        connection.execute("RELEASE SAVEPOINT payment_sheet")
     return BulkPaymentResult(
         posted=tuple(row for row, _id in resolved),
         total=Money.sum(row.amount for row in rows),
-        dry_run=False,
+        dry_run=dry_run,
     )

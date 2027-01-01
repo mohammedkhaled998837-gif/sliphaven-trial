@@ -80,6 +80,7 @@ class Statement:
     period: tuple[date, date]
     entries: tuple[StatementEntry, ...]
     fees: tuple[StatementFee, ...] = ()
+    deposit_before: Money = field(default_factory=Money.zero)
 
     @property
     def charged(self) -> Money:
@@ -106,7 +107,7 @@ class Statement:
     @property
     def deposit_held(self) -> Money:
         """What the marina is holding for this owner at the end of the window."""
-        return Money.sum(entry.deposit_delta for entry in self.entries)
+        return self.deposit_before + Money.sum(entry.deposit_delta for entry in self.entries)
 
     def running_balances(self) -> list[Money]:
         total = Money.zero()
@@ -203,7 +204,22 @@ def build_statement(
         )
     entries.sort(key=lambda entry: (entry.on, entry.reference))
     in_window = tuple(fee for fee in fees or [] if start <= fee.on < end)
-    return Statement(owner_id=owner_id, period=(start, end), entries=tuple(entries), fees=in_window)
+    return Statement(
+        owner_id=owner_id,
+        period=(start, end),
+        entries=tuple(entries),
+        fees=in_window,
+        deposit_before=_deposit_before(deposits or [], start),
+    )
+
+
+def _deposit_before(deposits: list[DepositMovement], day: date) -> Money:
+    """What was already held on the morning the window opened."""
+    return Money.sum(
+        movement.amount if movement.kind in ("received", "restored") else -movement.amount
+        for movement in deposits
+        if movement.on < day
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +269,7 @@ class AccountStatement:
     entries: tuple[AccountEntry, ...]
     written_off: Money = field(default_factory=Money.zero)
     opening: Money = field(default_factory=Money.zero)
+    deposit_before: Money = field(default_factory=Money.zero)
 
     @property
     def charged(self) -> Money:
@@ -274,7 +291,7 @@ class AccountStatement:
 
     @property
     def deposit_held(self) -> Money:
-        return Money.sum(entry.held for entry in self.entries)
+        return self.deposit_before + Money.sum(entry.held for entry in self.entries)
 
     def running_balances(self) -> list[Money]:
         total = self.opening
@@ -513,6 +530,7 @@ def build_account_statement(
         entries=tuple(entries),
         written_off=written_off,
         opening=opening,
+        deposit_before=_deposit_before(deposits or [], start),
     )
 
 

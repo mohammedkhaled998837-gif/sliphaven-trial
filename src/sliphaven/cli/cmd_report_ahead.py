@@ -12,6 +12,7 @@ from sliphaven.domain.reports.day_board import build_day_board
 from sliphaven.domain.reports.forecast import build_forecast
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Stay
+from sliphaven.store.repositories import resolve
 
 
 @report.command("forecast")
@@ -75,15 +76,16 @@ def day_board(context: AppContext, day: date | None) -> None:
     """The board for one day: arrivals, departures, berths free and work due."""
     on = day or context.clock.today()
     board = build_day_board(context.connection, context.clock, on, context.fit_policy)
+    codes = resolve.place_codes(context.connection, context.clock)
     lines = [
         f"{on.isoformat()}: {len(board.arriving)} arriving, {len(board.leaving)} leaving, "
         f"{len(board.in_house)} afloat, {len(board.free_tonight)} berths free tonight, "
         f"{len(board.work_due)} jobs due, {len(board.papers_due)} papers running out"
     ]
     for stay in board.arriving:
-        lines.append(f"  in  {stay.id} on berth {stay.berth_id}")
+        lines.append(f"  in  {stay.id} on berth {codes[stay.berth_id]}")
     for stay in board.leaving:
-        lines.append(f"  out {stay.id} from berth {stay.berth_id}")
+        lines.append(f"  out {stay.id} from berth {codes[stay.berth_id]}")
     for order in board.work_due:
         lines.append(f"  work {order.id} due {order.due_on}: {order.summary}")
     for vessel_name, kind, expires_on in board.papers_due:

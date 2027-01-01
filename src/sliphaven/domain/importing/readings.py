@@ -12,7 +12,7 @@ reading already on file counts as skipped so the same file can be run twice.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -26,6 +26,7 @@ from sliphaven.errors import NotFoundError, SliphavenError, ValidationError
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Contract, Stay
 from sliphaven.spec.enums import StayStatus
+from sliphaven.store.repositories.berth_days import BerthMove, berth_moves, berths_on
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.contracts import ContractRepository
 from sliphaven.store.repositories.meters import MeterRepository
@@ -44,6 +45,7 @@ class BerthBook:
     berth_ids: dict[str, str]
     contracts: tuple[Contract, ...]
     stays: tuple[Stay, ...]
+    moves: dict[str, list[BerthMove]] = field(default_factory=dict)
 
     def berth_id(self, code: str) -> str:
         found = self.berth_ids.get(code.strip().casefold())
@@ -53,14 +55,15 @@ class BerthBook:
 
     def agreement_on(self, berth_id: str, day: date) -> tuple[str | None, str | None]:
         """The contract or the stay that held the berth that day."""
-        contracts = [
-            item
-            for item in self.contracts
-            if item.berth_id == berth_id and item.period.contains(day)
-        ]
-        stays = [
-            item for item in self.stays if item.berth_id == berth_id and item.period.contains(day)
-        ]
+        contracts = [item for item in self.contracts if self._lay_on(item, berth_id, day)]
+        stays = [item for item in self.stays if self._lay_on(item, berth_id, day)]
+        if max(len(contracts), len(stays)) > 1:
+            raise ValidationError(
+                "one boat left that berth and another took it on that day; "
+                "record this one with --contract or --stay",
+                day=day.isoformat(),
+                agreements=[item.id for item in contracts] + [item.id for item in stays],
+            )
         if contracts and stays:
             raise ValidationError(
                 "both a contract and a stay claim that berth on that day",
@@ -73,6 +76,11 @@ class BerthBook:
         if stays:
             return None, stays[0].id
         raise NotFoundError("nothing was on that berth on that day", day=day.isoformat())
+
+    def _lay_on(self, item: Contract | Stay, berth_id: str, day: date) -> bool:
+        return item.period.contains(day) and berth_id in berths_on(
+            self.moves.get(item.id, []), item.berth_id, day
+        )
 
 
 def import_readings(
@@ -102,6 +110,7 @@ def _load(connection: sqlite3.Connection, clock: Clock) -> BerthBook:
         berth_ids={berth.code.casefold(): berth.id for berth in berths},
         contracts=tuple(contracts),
         stays=tuple(item for item in stays if item.status in STAYING),
+        moves=berth_moves(connection),
     )
 
 

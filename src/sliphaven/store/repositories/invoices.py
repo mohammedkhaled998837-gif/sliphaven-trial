@@ -27,6 +27,7 @@ from sliphaven.store.repositories.common import (
     integer,
     opt_text,
     require_actor,
+    require_bill_issued,
     text,
     update_row,
 )
@@ -580,6 +581,7 @@ class InvoiceRepository(Audited):
             raise ValidationError("a write-off needs a reason")
         if amount.cents <= 0:
             raise ValidationError("a write-off must be positive", given=str(amount))
+        require_bill_issued(invoice, written_on)
         if amount > invoice.outstanding:
             raise ConflictError(
                 "a write-off cannot exceed what the invoice still owes",

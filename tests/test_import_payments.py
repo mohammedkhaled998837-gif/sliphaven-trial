@@ -19,6 +19,7 @@ from sliphaven.spec.enums import RateUnit
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from tests import factories
 from tests.cli_runner import invoke, ok
+from tests.cli_yard import sent_on_the_first
 
 PERIOD = DateRange(date(2026, 5, 1), date(2026, 11, 1))
 
@@ -130,6 +131,7 @@ def test_the_counter_command_reports_a_partial_import(tmp_path: Path):
     db = tmp_path / "marina.db"
     ok(["demo", "seed"], db=db)
     ok(["invoice", "run", "--month", "2026-06"], db=db)
+    sent_on_the_first(db)
     path = tmp_path / "bank.csv"
     write(path, ["2026-06-30,1240.00,INV-2026-0001,transfer", "2026-06-30,1.00,NOPE,transfer"])
     status, output = invoke(["import", "payments", "--file", str(path)], db=db)

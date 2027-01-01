@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from tests.cli_runner import flags, invoke_json, invoke_streams, ok
-from tests.cli_yard import live_contract, seasonal_args
+from tests.cli_yard import live_contract, seasonal_args, sent_on_the_first
 
 
 def run(yard, command, *args, **options):
@@ -321,6 +321,7 @@ def test_no_future_money_and_no_second_refund(cli_yard):
     )
     assert status == 2
     assert "after today" in error
+    sent_on_the_first(cli_yard["db"])
     pay(cli_yard, number, "15", "2026-06-01")
     refund = flags("payment refund", invoice=number, amount="15", reason="duplicate transfer")
     ok(refund, db=cli_yard)

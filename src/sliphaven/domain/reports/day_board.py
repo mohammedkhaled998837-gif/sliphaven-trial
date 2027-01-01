@@ -44,7 +44,12 @@ def build_day_board(
     """Everything the office has to act on for one day."""
     stays = StayRepository(connection, clock)
     planned = stays.list_all(status=StayStatus.PLANNED)
-    afloat = stays.list_all(status=StayStatus.CHECKED_IN)
+    afloat = [
+        stay
+        for stay in stays.list_all()
+        if stay.status in (StayStatus.CHECKED_IN, StayStatus.CHECKED_OUT)
+        and (stay.checked_out_on is None or stay.checked_out_on > day)
+    ]
     arriving = tuple(stay for stay in planned if stay.period.start == day)
     leaving = tuple(stay for stay in afloat if stay.period.end <= day)
     in_house = tuple(stay for stay in afloat if stay.period.start <= day < stay.period.end)

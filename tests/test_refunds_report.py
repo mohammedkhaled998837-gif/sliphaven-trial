@@ -99,11 +99,11 @@ def test_a_refund_outside_the_window_is_not_counted(paid) -> None:
         amount=Money.parse("100.00"),
         reason="overpaid by the owner",
         method="transfer",
-        on=date(2025, 12, 2),
+        on=date(2026, 5, 1),
         actor="ops",
     )
-    assert build_refunds(connection, MAY).rows == ()
-    assert build_refunds(connection, month_bounds(2025, 12)).total == Money.parse("100.00")
+    assert build_refunds(connection, month_bounds(2026, 4)).rows == ()
+    assert build_refunds(connection, MAY).total == Money.parse("100.00")
 
 
 def test_a_refunded_bill_still_owes_what_came_back(paid) -> None:

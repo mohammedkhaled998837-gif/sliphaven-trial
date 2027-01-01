@@ -16,6 +16,7 @@ from sliphaven.store.repositories.common import (
     integer,
     opt_text,
     require_actor,
+    require_bill_issued,
     text,
 )
 from sliphaven.store.repositories.invoices import InvoiceRepository
@@ -87,6 +88,7 @@ class PaymentRepository(Audited):
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
+        require_bill_issued(invoice, received_on)
         if amount > invoice.outstanding and not self._received_before_credit(
             invoice_id, received_on, amount.cents - invoice.outstanding.cents
         ):

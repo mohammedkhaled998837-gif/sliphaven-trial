@@ -678,7 +678,7 @@ def test_the_schedule_applies_money_to_the_earliest_instalments(
         invoice_id=invoice_id,
         amount=Money.parse("400.00"),
         method="cash",
-        received_on=date(2026, 4, 1),
+        received_on=date(2026, 5, 1),
         reference=None,
         actor="ops",
     )

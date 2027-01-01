@@ -149,7 +149,7 @@ def promote(
     result = promote_entry(
         context.connection,
         context.clock,
-        berth_id=berth_id,
+        berth_id=resolve.berth(context.connection, context.clock, berth_id).id,
         period=DateRange(start, end),
         policy=context.fit_policy,
         actor=context.require_actor(),

@@ -15,6 +15,7 @@ from sliphaven.clock import Clock
 from sliphaven.errors import NotFoundError
 from sliphaven.spec.entities import Berth, Invoice, Owner, RatePlan, Vessel
 from sliphaven.store.repositories.berths import BerthRepository
+from sliphaven.store.repositories.docks import DockRepository
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.owners import OwnerRepository
 from sliphaven.store.repositories.rate_plans import RatePlanRepository
@@ -60,6 +61,23 @@ def berth(connection: sqlite3.Connection, clock: Clock, reference: str) -> Berth
     if not matches:
         raise NotFoundError("no berth with that id or code", berth=reference)
     return matches[0]
+
+
+def place(
+    connection: sqlite3.Connection, clock: Clock, berth_ref: str | None, dock_ref: str | None
+) -> tuple[str | None, str | None]:
+    """The ids of the berth or the dock a command was pointed at, whichever was given."""
+    return (
+        berth(connection, clock, berth_ref).id if berth_ref else None,
+        DockRepository(connection, clock).resolve(dock_ref).id if dock_ref else None,
+    )
+
+
+def place_codes(connection: sqlite3.Connection, clock: Clock) -> dict[str, str]:
+    """What is painted on each berth and dock, by the id the records keep."""
+    berths = {item.id: item.code for item in BerthRepository(connection, clock).list_all()}
+    docks = {item.id: item.code for item in DockRepository(connection, clock).list_all()}
+    return berths | docks
 
 
 def invoice(connection: sqlite3.Connection, clock: Clock, reference: str) -> Invoice:

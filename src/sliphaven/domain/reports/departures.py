@@ -91,7 +91,7 @@ def build_departure_report(
           JOIN owners o ON o.id = s.owner_id
           JOIN vessels v ON v.id = s.vessel_id
           JOIN berths b ON b.id = s.berth_id
-         WHERE s.service_end > ? AND s.service_end <= ?
+         WHERE s.here_until > ? AND s.service_end <= ?
         UNION ALL
         SELECT 'contract', c.id, c.agreed_end, c.owner_id, o.name, v.name, b.code
           FROM (SELECT * FROM contract_terms WHERE ? BETWEEN since AND until_day) c

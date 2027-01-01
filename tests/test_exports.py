@@ -125,17 +125,21 @@ def test_a_statement_shows_the_deposit_the_owner_paid() -> None:
     assert statement.balance == Money.parse("1000.00")
 
 
-def test_a_deposit_outside_the_window_is_left_out() -> None:
+def test_a_deposit_outside_the_window_is_no_line_but_stays_held() -> None:
     statement = build_statement(
         "own_1",
         [],
         [],
         start=date(2026, 6, 1),
         end=date(2026, 7, 1),
-        deposits=[DepositMovement(date(2026, 5, 1), "ctr_1", "received", Money.parse("500.00"))],
+        deposits=[
+            DepositMovement(date(2026, 5, 1), "ctr_1", "received", Money.parse("500.00")),
+            DepositMovement(date(2026, 5, 9), "ctr_1", "refunded", Money.parse("120.00")),
+            DepositMovement(date(2026, 7, 1), "ctr_1", "received", Money.parse("70.00")),
+        ],
     )
     assert statement.entries == ()
-    assert statement.deposit_held.is_zero
+    assert statement.deposit_held == Money.parse("380.00")
 
 
 def test_the_collections_export_writes_one_row_per_owner(

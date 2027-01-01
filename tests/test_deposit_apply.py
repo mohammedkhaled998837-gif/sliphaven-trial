@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 
 from tests.cli_runner import flags, invoke_json, invoke_streams, ok
-from tests.cli_yard import seasonal_args
+from tests.cli_yard import seasonal_args, sent_on_the_first
 
 
 def _contract_with_deposit(cli_yard: dict[str, object], amount: str = "500.00") -> tuple[str, str]:
@@ -20,6 +20,7 @@ def _contract_with_deposit(cli_yard: dict[str, object], amount: str = "500.00") 
     contract = str(invoke_json(["contract", "list"], db=db)[1]["contracts"][0]["id"])  # type: ignore[arg-type]
     ok(["contract", "activate", contract], db=db)  # type: ignore[arg-type]
     ok(["invoice", "run", "--month", "2026-06"], db=db)  # type: ignore[arg-type]
+    sent_on_the_first(db)  # type: ignore[arg-type]
     ok(
         ["contract", "deposit", "take", contract, "--amount", amount, "--on", "2026-05-02"],
         db=db,  # type: ignore[arg-type]

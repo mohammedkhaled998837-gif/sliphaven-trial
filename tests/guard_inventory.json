@@ -57,6 +57,7 @@
     "tests/test_deposit_transfer.py": 4,
     "tests/test_deposits.py": 10,
     "tests/test_deposits_due_report.py": 5,
+    "tests/test_desk_slips.py": 12,
     "tests/test_dial_intervals.py": 20,
     "tests/test_disputes.py": 11,
     "tests/test_dock_view.py": 5,
@@ -231,5 +232,5 @@
     "tests/test_work_billing.py": 19,
     "tests/test_write_off_sweep.py": 12
   },
-  "total": 1508
+  "total": 1520
 }

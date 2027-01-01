@@ -7,7 +7,7 @@ the boat insured for the days it is still on the berth.
 from __future__ import annotations
 
 from tests.cli_runner import flags, invoke_json, ok
-from tests.cli_yard import seasonal_args
+from tests.cli_yard import seasonal_args, sent_on_the_first
 
 
 def _ending(cli_yard: dict[str, object], deposit: str = "500.00") -> str:
@@ -64,6 +64,7 @@ def test_cover_that_lapses_before_the_end_is_a_blocker(cli_yard: dict[str, objec
 def test_a_settled_contract_with_no_deposit_is_ready(cli_yard: dict[str, object]) -> None:
     db = cli_yard["db"]
     _ending(cli_yard, deposit="0")
+    sent_on_the_first(db)  # type: ignore[arg-type]
     number = str(invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"])  # type: ignore[arg-type]
     owed = invoke_json(["report", "season-close", "--on", "2026-10-19", "--days", "200"], db=db)[1][
         "owed_cents"

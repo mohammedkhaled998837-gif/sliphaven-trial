@@ -8,6 +8,8 @@ place instead of one copy per test module.
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from pathlib import Path
 
 from tests.cli_runner import flags, invoke_json, ok
@@ -216,7 +218,21 @@ def billed_contract(db: Path, yard: dict[str, object], *months: str) -> str:
     ok(["contract", "activate", contract], db=db)
     for month in months:
         ok(["invoice", "run", "--month", month], db=db)
+    sent_on_the_first(db)
     return contract
+
+
+def sent_on_the_first(db: Path) -> None:
+    """Date each bill on the first day it covers, as if the run had been made then.
+
+    The command line bills on the real day, and these stories are set in 2026. A bill made in
+    its own month, under ``desk_day``, keeps the day it was given.
+    """
+    with contextlib.closing(sqlite3.connect(db)) as opened, opened:
+        opened.execute(
+            "UPDATE invoices SET issued_on=period_start "
+            "WHERE status='issued' AND issued_on>period_end"
+        )
 
 
 def short_stay_args(yard: dict[str, object]) -> dict[str, object]:

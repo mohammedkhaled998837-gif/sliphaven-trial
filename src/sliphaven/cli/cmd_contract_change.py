@@ -16,6 +16,7 @@ from sliphaven.cli.cmd_contract import contract_payload
 from sliphaven.cli.kit import AppContext, DateParam
 from sliphaven.domain.move import move_contract
 from sliphaven.domain.termination import shorten_contract
+from sliphaven.store.repositories import resolve
 
 
 def register(root: click.Group) -> None:
@@ -72,18 +73,19 @@ def shorten(context: AppContext, contract_id: str, new_end: date, dry_run: bool)
 
 @click.command("move")
 @click.argument("contract_id")
-@click.option("--berth", "berth_id", required=True)
+@click.option("--berth", "berth_id", required=True, help="Berth id or code.")
 @click.option("--tide", default=0, show_default=True, type=int)
 @click.pass_obj
 def move(context: AppContext, contract_id: str, berth_id: str, tide: int) -> None:
     """Move a contract to another berth that fits and is free."""
+    berth = resolve.berth(context.connection, context.clock, berth_id)
     record = move_contract(
         context.connection,
         context.clock,
         contract_id,
-        berth_id,
+        berth.id,
         context.fit_policy,
         tide_mm=tide,
         actor=context.require_actor(),
     )
-    context.emit(contract_payload(record), f"contract {record.id} moved to {record.berth_id}")
+    context.emit(contract_payload(record), f"contract {record.id} moved to {berth.code}")

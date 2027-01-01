@@ -17,6 +17,7 @@ from sliphaven.cli.kit import AppContext, DateParam, table
 from sliphaven.domain.extension import extend_stay
 from sliphaven.domain.move import move_stay
 from sliphaven.domain.shortening import shorten_stay
+from sliphaven.store.repositories import resolve
 
 
 def register(root: click.Group) -> None:
@@ -31,21 +32,22 @@ def register(root: click.Group) -> None:
 
 @click.command("move")
 @click.argument("stay_id")
-@click.option("--berth", "berth_id", required=True)
+@click.option("--berth", "berth_id", required=True, help="Berth id or code.")
 @click.option("--tide", default=0, show_default=True, type=int)
 @click.pass_obj
 def move(context: AppContext, stay_id: str, berth_id: str, tide: int) -> None:
     """Move a stay to another berth that fits and is free."""
+    berth = resolve.berth(context.connection, context.clock, berth_id)
     record = move_stay(
         context.connection,
         context.clock,
         stay_id,
-        berth_id,
+        berth.id,
         context.fit_policy,
         tide_mm=tide,
         actor=context.require_actor(),
     )
-    context.emit(stay_payload(record), f"stay {record.id} moved to {record.berth_id}")
+    context.emit(stay_payload(record), f"stay {record.id} moved to {berth.code}")
 
 
 @click.command("extend")

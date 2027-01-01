@@ -23,6 +23,7 @@ from sliphaven.errors import ValidationError
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import MeterReading, MeterSwap
 from sliphaven.store.connection import transaction
+from sliphaven.store.repositories.berth_days import berth_moves, berths_on
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.meter_swaps import MeterSwapRepository
 from sliphaven.store.repositories.meters import MeterRepository
@@ -104,11 +105,13 @@ def _live_agreement(
 ) -> OccupancyWindow | None:
     """The contract or stay sitting on the berth on the day of the change, if any."""
     windows = OccupancyRepository(connection, clock).windows(DateRange(on, on + timedelta(days=1)))
+    moves = berth_moves(connection)
     for window in windows:
         if (
-            window.berth_id == berth_id
-            and window.kind in ("contract", "stay")
+            window.kind in ("contract", "stay")
             and window.is_blocking
+            and window.berth_id
+            and berth_id in berths_on(moves.get(window.ref_id, []), window.berth_id, on)
         ):
             return window
     return None

@@ -10,6 +10,23 @@ Changelog, and the project uses semantic versioning.
 - `healthcheck` reads the free space when the database is named without its folder,
   such as `./marina.db` on Windows.
 
+- A meter or water reading goes only on the berth where the contract or stay lay that day.
+  Before, a wrong berth was billed to the boat. Readings from before a move, and the two
+  imports, follow the berth of their own day.
+
+- An owner's account, `report accounts`, the one-contract account and the statement export show
+  a deposit as held in every month until it goes back, not only in the month it came in.
+
+- A payment, refund, credit note, write-off or applied deposit cannot be dated before the bill
+  it belongs to was issued. `payment import --dry-run` refuses what the real run refuses.
+
+- `berth show`, `berth remeasure`, `berth-history`, `contract move`, `stay move`, `closure`,
+  `waitlist promote` and `work` take the berth's code as well as its id, and print the code.
+
+- `report day` and `report departures` for a past day show the boats that were here then.
+  `contract create` names a newer version of the tariff, and `stay checkout` says when late
+  days were not charged.
+
 - A boat that overstays its booking stays on the day board, the dock view, the summary and the
   lapsed-insurance list until it is checked out. It used to drop off on the booked departure day.
 

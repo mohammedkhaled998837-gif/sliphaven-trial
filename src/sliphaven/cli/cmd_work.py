@@ -13,6 +13,7 @@ from sliphaven.money import Money
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import WorkOrder, WorkStep
 from sliphaven.spec.enums import WorkOrderStatus
+from sliphaven.store.repositories import resolve
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.docks import DockRepository
 from sliphaven.store.repositories.work_orders import WorkOrderRepository, WorkStepRepository
@@ -82,6 +83,7 @@ def add(
         if close_from is None or close_to is None:
             raise click.UsageError("--close-from and --close-to go together")
         closed_for = DateRange(close_from, close_to)
+    berth_id, dock_id = resolve.place(context.connection, context.clock, berth_id, dock_id)
     order = open_work_order(
         context.connection,
         context.clock,
@@ -116,6 +118,7 @@ def list_orders(
     dock_id: str | None,
 ) -> None:
     """Every job on file, oldest first."""
+    berth_id, dock_id = resolve.place(context.connection, context.clock, berth_id, dock_id)
     orders = WorkOrderRepository(context.connection, context.clock).list_all(
         status=WorkOrderStatus.OPEN if open_only else None,
         berth_id=berth_id,

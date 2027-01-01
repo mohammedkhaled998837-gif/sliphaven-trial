@@ -325,7 +325,7 @@ than the duplicate. `--dry-run` counts what would move and writes nothing.
 | `contract extend CONTRACT_ID --end DATE` | move the end date |
 | `contract terminate CONTRACT_ID` | end it for good |
 | `contract renew CONTRACT_ID [--plan CODE] [--quote]` | draft next season's contract, or say what it would cost and what would stop it |
-| `contract move CONTRACT_ID --berth ID [--tide MM]` | move it to a berth that fits and is free |
+| `contract move CONTRACT_ID --berth CODE [--tide MM]` | move it to a berth that fits and is free |
 | `contract list [--status STATUS]` | contracts |
 | `contract show CONTRACT_ID` | one contract with its suspension windows |
 
@@ -526,7 +526,7 @@ without creating a booking.
 | `stay checkin STAY_ID [--tide MM]` | check it in once the berth is free and the boat fits |
 | `stay checkout STAY_ID --on DATE` | record the departure and invoice the stay |
 | `stay extend STAY_ID --departure DATE [--dry-run]` | keep a boat longer: refuses if the berth is taken for the extra nights, prices them at the booked plan, `--dry-run` quotes only |
-| `stay move STAY_ID --berth ID [--tide MM]` | move it to a berth that fits and is free |
+| `stay move STAY_ID --berth CODE [--tide MM]` | move it to a berth that fits and is free |
 | `stay cancel STAY_ID` | cancel a stay that has not been checked in |
 | `stay list [--status STATUS]` | stays |
 
@@ -683,7 +683,8 @@ Use `invoice list --month YYYY-MM` or `export invoices --month YYYY-MM --out PAT
 register at the end of the month. Use `invoice show NUMBER` for the live balance. Unissued
 drafts stay out of the register unless explicitly requested with `invoice list --status draft`.
 `export ledger` writes the posting day and retains the original creation time in storage.
-A genuinely earlier receipt can be entered later with its actual `payment record --on` date.
+A genuinely earlier receipt can be entered later with its actual `payment record --on` date,
+from the day the bill was issued. Nothing against a bill can be dated before that day.
 `export payments` keeps the owner billed even after the contract changes hands.
 `dock show --on DATE` uses occupancy on that day. `report reminders --on DATE` uses the
 balance, dispute and reminders known through that date. `report fee-accrual --on DATE`
@@ -785,7 +786,8 @@ asks what they were charged for, and what the yard counts for the visitor share 
 charges and payments from `--from` up to but excluding `--to`. It uses the descriptions
 from the account, with a running balance and the deposit movements
 on their contracts: a `deposit` column carries what was received and refunded,
-and the summary line reports what is still held. The running balance stays a
+and the summary line reports what is still held at the end of the window,
+what came in before it included. The running balance stays a
 receivables figure; a deposit is a liability and is reported separately rather
 than netted into it.
 
@@ -2161,7 +2163,7 @@ this is the list the office works through when it chases money.
 | command | what it does |
 | --- | --- |
 | `contract shorten --end DATE` | end a running contract early and say what the unused days are worth as a credit |
-| `plan revise CODE --effective DATE` | write a new version of a tariff from a date, carrying its power tiers over |
+| `plan revise CODE --from DATE` | write a new version of a tariff from a date, carrying its power tiers over |
 | `stay shorten STAY_ID --to DATE [--dry-run]` | bring a departure forward and price the nights it gives up |
 | `stay no-show STAY_ID --on DATE` | record that a booked boat never arrived, and invoice the night it held |
 | `work assign WORK_ID [CONTRACTOR] [--due DATE]` | name the contractor on an open job, or take the name back off |

@@ -11,7 +11,13 @@ from sliphaven.ids import new_id
 from sliphaven.money import Money
 from sliphaven.spec.entities import Refund
 from sliphaven.spec.enums import Account, InvoiceStatus
-from sliphaven.store.repositories.common import Audited, integer, require_actor, text
+from sliphaven.store.repositories.common import (
+    Audited,
+    integer,
+    require_actor,
+    require_bill_issued,
+    text,
+)
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.ledger import LedgerEntryInput, LedgerRepository
 
@@ -63,6 +69,7 @@ class RefundRepository(Audited):
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
+        require_bill_issued(invoice, refunded_on)
         if amount > invoice.paid:
             raise ConflictError(
                 "a refund cannot exceed what the invoice has taken",

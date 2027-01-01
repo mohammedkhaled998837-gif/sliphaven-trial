@@ -16,6 +16,7 @@ from sliphaven.errors import RuleViolation, ValidationError
 from sliphaven.money import Money
 from sliphaven.spec.enums import Account
 from sliphaven.store.connection import transaction
+from sliphaven.store.repositories.common import require_bill_issued
 from sliphaven.store.repositories.contracts import ContractRepository
 from sliphaven.store.repositories.deposits import (
     KIND_APPLIED,
@@ -259,6 +260,7 @@ def apply_deposit(
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
+        require_bill_issued(invoice, moved_on)
         deposits = DepositRepository(connection, clock)
         held = deposits.held(contract_id)
         if amount > held:

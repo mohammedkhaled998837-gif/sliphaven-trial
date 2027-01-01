@@ -9,6 +9,7 @@ import click
 from sliphaven.cli.cmd_export import export
 from sliphaven.cli.csvout import write_csv
 from sliphaven.cli.kit import AppContext
+from sliphaven.store.repositories import resolve
 
 
 @export.command("berth-history")
@@ -23,7 +24,8 @@ def berth_history_export(context: AppContext, berth_id: str, destination: str) -
     """
     from sliphaven.domain.reports.berth_history import build_berth_history
 
-    found = build_berth_history(context.connection, context.clock, berth_id)
+    berth = resolve.berth(context.connection, context.clock, berth_id)
+    found = build_berth_history(context.connection, context.clock, berth.id)
     written = write_csv(
         Path(destination),
         ["season", "owner", "vessel", "from", "to", "billed", "settled", "owed", "collected"],

@@ -12,6 +12,7 @@ from sliphaven.errors import NotFoundError
 from sliphaven.lengths import format_metres, parse_metres
 from sliphaven.spec.entities import Berth, Dock
 from sliphaven.spec.enums import BerthClass, BerthStatus
+from sliphaven.store.repositories import resolve
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.docks import DockRepository
 
@@ -76,6 +77,7 @@ def add(
 def show(context: AppContext, berth_id: str, on: date | None) -> None:
     """What is on a berth, what is next, and what has been done to it."""
     today = on or context.clock.today()
+    berth_id = resolve.berth(context.connection, context.clock, berth_id).id
     view = build_berth_view(context.connection, context.clock, berth_id, today)
     occupied = (
         f"contract {view.contract.id}"
@@ -144,6 +146,7 @@ def remeasure(
     """
     from sliphaven.domain.berth_remeasure import remeasure_berth
 
+    berth_id = resolve.berth(context.connection, context.clock, berth_id).id
     measured = remeasure_berth(
         context.connection,
         context.clock,

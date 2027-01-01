@@ -14,7 +14,7 @@ from sliphaven.domain.termination import terminate_contract
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange, month_bounds, season_bounds
-from sliphaven.spec.entities import Contract
+from sliphaven.spec.entities import Contract, RatePlan
 from sliphaven.spec.enums import ContractStatus, RateUnit, Season
 from sliphaven.store.connection import transaction
 from sliphaven.store.repositories import resolve
@@ -78,7 +78,21 @@ def create(
     )
     context.emit(
         contract_payload(record),
-        f"contract {record.id} drafted for {record.period} ({record.season})",
+        f"contract {record.id} drafted for {record.period} ({record.season})"
+        + _newer_plan_note(context, plan, start),
+    )
+
+
+def _newer_plan_note(context: AppContext, plan: RatePlan, start: date) -> str:
+    """A season signed on last year's tariff by habit is a quiet loss."""
+    newest = RatePlanRepository(context.connection, context.clock).resolve(
+        berth_class=plan.berth_class, season=plan.season, unit=plan.unit, on=start
+    )
+    if newest is None or newest.effective_from <= plan.effective_from:
+        return ""
+    return (
+        f"\n{plan.code} is {plan.amount}; {newest.code} replaces it from "
+        f"{newest.effective_from} at {newest.amount}"
     )
 
 

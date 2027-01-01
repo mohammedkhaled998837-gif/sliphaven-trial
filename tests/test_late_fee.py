@@ -320,6 +320,7 @@ def test_a_cancelled_stay_earns_no_late_fee_on_its_invoice(
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
     reference = str(invoice["number"])
+    desk_day(date(2026, 5, 20))
     ok(["invoice", "void", reference, "--reason", "Raised on the wrong berth"], db=db)
     shown = invoke_json(["invoice", "show", reference], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)

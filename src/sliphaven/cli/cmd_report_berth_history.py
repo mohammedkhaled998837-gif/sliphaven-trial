@@ -6,6 +6,7 @@ import click
 
 from sliphaven.cli.kit import AppContext, listing, percent
 from sliphaven.cli.report_group import report
+from sliphaven.store.repositories import resolve
 
 
 @report.command("berth-history")
@@ -19,7 +20,8 @@ def berth_history(context: AppContext, berth_id: str) -> None:
     """
     from sliphaven.domain.reports.berth_history import build_berth_history
 
-    found = build_berth_history(context.connection, context.clock, berth_id)
+    berth = resolve.berth(context.connection, context.clock, berth_id)
+    found = build_berth_history(context.connection, context.clock, berth.id)
     body = listing(
         ["season", "owner", "vessel", "from", "to", "billed", "settled", "owed", "collected"],
         [

@@ -11,6 +11,7 @@ from tests.cli_yard import (
     billed_contract,
     live_contract,
     seasonal_args,
+    sent_on_the_first,
     short_stay_args,
 )
 
@@ -129,6 +130,7 @@ def test_invoice_issue_and_void(cli_yard: dict[str, object]) -> None:
     invoice = invoke_json(["stay", "checkout", stay, "--on", "2026-06-04"], db=cli_yard)[1][
         "invoice"
     ]["id"]
+    sent_on_the_first(database_path(cli_yard))
     ok(
         flags("payment record", invoice=invoice, amount="100.00", method="card", on="2026-06-05"),
         db=cli_yard,
