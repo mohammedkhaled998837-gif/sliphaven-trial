@@ -102,7 +102,7 @@ def build_arrival_report(
           JOIN owners o ON o.id = s.owner_id
           JOIN vessels v ON v.id = s.vessel_id
           JOIN berths b ON b.id = s.berth_id
-         WHERE s.status IN ('planned', 'checked_in')
+         WHERE s.id IN (SELECT id FROM occupied_stays)
            AND s.arrival_date > ? AND s.arrival_date <= ?
         UNION ALL
         SELECT 'contract', c.id, c.start_date, c.owner_id, o.name, c.vessel_id, v.name, b.code
@@ -110,7 +110,8 @@ def build_arrival_report(
           JOIN owners o ON o.id = c.owner_id
           JOIN vessels v ON v.id = c.vessel_id
           JOIN berths b ON b.id = c.berth_id
-         WHERE c.status IN ('draft', 'active', 'suspended')
+         WHERE (c.status='draft' OR c.id IN (SELECT id FROM billable_contracts
+             WHERE start_date<service_end))
            AND c.start_date > ? AND c.start_date <= ?
          ORDER BY arrives_on, vessel_name
         """,

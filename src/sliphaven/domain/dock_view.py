@@ -90,12 +90,12 @@ def _occupant(connection: sqlite3.Connection, berth_id: str, on: date) -> BerthO
         """
         SELECT 'contract' AS kind, c.id AS reference, c.owner_id AS owner_id,
                o.name AS owner_name, c.vessel_id AS vessel_id, v.name AS vessel_name,
-               c.end_date AS until
-          FROM contracts c
+               c.service_end AS until
+          FROM billable_contracts c
           JOIN owners o ON o.id = c.owner_id
           JOIN vessels v ON v.id = c.vessel_id
-         WHERE c.berth_id = ? AND c.status = 'active'
-           AND c.start_date <= ? AND c.end_date > ?
+         WHERE c.berth_id = ?
+           AND c.start_date <= ? AND c.service_end > ?
          ORDER BY c.start_date DESC
          LIMIT 1
         """,
@@ -106,12 +106,12 @@ def _occupant(connection: sqlite3.Connection, berth_id: str, on: date) -> BerthO
             """
             SELECT 'stay' AS kind, s.id AS reference, s.owner_id AS owner_id,
                    o.name AS owner_name, s.vessel_id AS vessel_id, v.name AS vessel_name,
-                   s.departure_date AS until
-              FROM stays s
+                   s.service_end AS until
+              FROM occupied_stays s
               JOIN owners o ON o.id = s.owner_id
               JOIN vessels v ON v.id = s.vessel_id
-             WHERE s.berth_id = ? AND s.status = 'checked_in'
-               AND s.arrival_date <= ? AND s.departure_date > ?
+             WHERE s.berth_id = ? AND s.status <> 'planned'
+               AND s.arrival_date <= ? AND s.service_end > ?
              ORDER BY s.arrival_date DESC
              LIMIT 1
             """,
@@ -132,21 +132,22 @@ def _occupant(connection: sqlite3.Connection, berth_id: str, on: date) -> BerthO
 
 def _moorage(connection: sqlite3.Connection, dock_id: str, on: date) -> Money:
     """What the active contracts on one dock's berths bill for one month, added up."""
-    row = connection.execute(
+    from sliphaven.periods import month_bounds
+    from sliphaven.store.money_days import movements
+
+    row = movements(
+        connection,
         """
-        SELECT COALESCE(SUM(i.total_cents), 0) AS cents
-          FROM invoices i
-          JOIN contracts c ON c.id = i.subject_id AND i.subject_kind = 'contract'
-         WHERE c.status = 'active'
-           AND c.start_date <= ? AND c.end_date > ?
-           AND c.berth_id IN (SELECT b.id FROM berths b WHERE b.dock_id = ?)
+        SELECT coalesce(sum(i.total_cents-i.credited_cents),0) AS cents
+        FROM balances i JOIN billable_contracts c ON c.id=i.subject_id
+        JOIN berths b ON b.id=i.berth_id
+        WHERE i.subject_kind='contract' AND c.start_date<=? AND c.service_end>? AND b.dock_id=?
         """,
-        (on.isoformat(), on.isoformat(), dock_id),
-    ).fetchone()
-    if row is None:
-        return Money.zero()
-    cents = row["cents"]
-    return Money(int(cents)) if isinstance(cents, int) else Money.zero()
+        month_bounds(on.year, on.month),
+        through=on,
+        params=(on.isoformat(), on.isoformat(), dock_id),
+    )[0]
+    return Money(row["cents"])
 
 
 def build_dock_view(

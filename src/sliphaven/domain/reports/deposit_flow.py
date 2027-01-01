@@ -15,8 +15,10 @@ from datetime import date
 from sliphaven.domain.reports.series import month_windows
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 from sliphaven.store.repositories.deposits import (
+    KIND_APPLIED,
     KIND_FORFEITED,
     KIND_RECEIVED,
     KIND_REFUNDED,
@@ -25,7 +27,13 @@ from sliphaven.store.repositories.deposits import (
 )
 
 #: The kinds in the order an office reads a statement: money in, money back, money kept.
-KIND_ORDER: tuple[str, ...] = (KIND_RECEIVED, KIND_REFUNDED, KIND_FORFEITED, KIND_RESTORED)
+KIND_ORDER: tuple[str, ...] = (
+    KIND_RECEIVED,
+    KIND_REFUNDED,
+    KIND_FORFEITED,
+    KIND_RESTORED,
+    KIND_APPLIED,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,15 +63,11 @@ class DepositFlow:
 def _totals(
     connection: sqlite3.Connection, start: date, end: date
 ) -> tuple[dict[str, Money], dict[str, int]]:
-    rows = connection.execute(
-        """
-        SELECT kind, sum(amount_cents) AS amount, count(*) AS moves
-          FROM deposits
-         WHERE moved_on BETWEEN ? AND ?
-         GROUP BY kind
-        """,
-        (start.isoformat(), end.isoformat()),
-    ).fetchall()
+    rows = movements(
+        connection,
+        "SELECT kind,sum(amount_cents) amount,count(*) moves FROM deposit_moves GROUP BY kind",
+        DateRange(start, end),
+    )
     amounts = {kind: Money.zero() for kind in KIND_ORDER}
     counts = dict.fromkeys(KIND_ORDER, 0)
     for row in rows:
@@ -77,22 +81,19 @@ def _totals(
 
 def _held_before(connection: sqlite3.Connection, day: date) -> Money:
     """What the marina held at the start of a day, across every contract."""
-    row = connection.execute(
-        "SELECT coalesce(sum(CASE kind"
-        " WHEN 'received' THEN amount_cents"
-        " WHEN 'restored' THEN amount_cents"
-        " ELSE -amount_cents END), 0) AS held"
-        " FROM deposits WHERE moved_on < ?",
-        (day.isoformat(),),
-    ).fetchone()
-    return Money(0 if row is None else integer(row, "held"))
+    row = movements(
+        connection,
+        "SELECT coalesce(sum(change_cents),0) held FROM deposit_moves",
+        DateRange(date.min, day),
+    )[0]
+    return Money(row["held"])
 
 
 def build_deposit_flow(connection: sqlite3.Connection, period: DateRange) -> DepositFlow:
     """Read the deposit movements of a window and reconcile the held balance across it."""
     amounts, counts = _totals(connection, period.start, period.end)
     opening = _held_before(connection, period.start)
-    closing = _held_before(connection, date.fromordinal(period.end.toordinal() + 1))
+    closing = _held_before(connection, period.end)
     return DepositFlow(
         period=period,
         by_kind=amounts,
@@ -125,17 +126,15 @@ def deposit_flow_by_owner(
     the movements rather than from the contract total, which says what was agreed rather than
     what happened.
     """
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT o.name AS owner_name, d.kind AS kind, sum(d.amount_cents) AS amount
-          FROM deposits d
-          JOIN contracts c ON c.id = d.contract_id
-          JOIN owners o ON o.id = c.owner_id
-         WHERE d.moved_on BETWEEN ? AND ?
-         GROUP BY owner_name, kind
-        """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        SELECT o.name AS owner_name,d.kind,sum(d.amount_cents) AS amount
+        FROM deposit_moves d JOIN owners o ON o.id=d.owner_id
+        GROUP BY d.owner_id,d.kind
+    """,
+        period,
+    )
     collected: dict[str, dict[str, Money]] = {}
     for row in rows:
         name = text(row, "owner_name")

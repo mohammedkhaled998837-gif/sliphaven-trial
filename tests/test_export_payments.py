@@ -176,11 +176,12 @@ def test_a_month_with_nothing_back_exports_a_header_only(drawer, tmp_path: Path)
     assert out.read_text().strip() == "refunded,invoice,owner,amount,method,reason"
 
 
-def test_the_waivers_of_a_month_can_be_exported(drawer, tmp_path: Path) -> None:
+def test_the_waivers_of_a_month_can_be_exported(drawer, tmp_path: Path, desk_day) -> None:
     db = drawer["db"]
     number = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"]
     shown = invoke_json(["invoice", "show", number], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     month = late.strftime("%Y-%m")
     charged = invoke_json(
         [

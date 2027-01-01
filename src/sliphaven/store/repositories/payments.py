@@ -53,7 +53,16 @@ class PaymentRepository(Audited):
         self._invoices = InvoiceRepository(connection, clock)
         self._ledger = LedgerRepository(connection, clock)
 
-        self._ledger = LedgerRepository(connection, clock)
+    def _received_before_credit(self, invoice_id: str, on: date, excess: int) -> bool:
+        """Cash already received can become refundable through a subsequent rebill."""
+        row = self._connection.execute(
+            "SELECT coalesce(sum(credited-amount_cents),0) FROM money_movements "
+            "WHERE invoice_id=? AND day>? AND kind IN ('power','water') "
+            "AND (event='meter' OR (event='credit' AND id IN "
+            "(SELECT id FROM credit_notes WHERE revenue_kind IS NOT NULL)))",
+            (invoice_id, on.isoformat()),
+        ).fetchone()
+        return excess <= int(row[0])
 
     def record(
         self,
@@ -78,7 +87,9 @@ class PaymentRepository(Audited):
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
-        if amount > invoice.outstanding:
+        if amount > invoice.outstanding and not self._received_before_credit(
+            invoice_id, received_on, amount.cents - invoice.outstanding.cents
+        ):
             raise ConflictError(
                 "a payment cannot exceed what the invoice still owes",
                 invoice=invoice.number,
@@ -113,6 +124,7 @@ class PaymentRepository(Audited):
                 LedgerEntryInput(Account.CASH, debit=amount),
                 LedgerEntryInput(Account.RECEIVABLE, credit=amount),
             ],
+            on=received_on,
             memo=f"Payment for invoice {invoice.number}",
         )
         self.audit(
@@ -145,6 +157,7 @@ class PaymentRepository(Audited):
                 LedgerEntryInput(Account.RECEIVABLE, debit=payment.amount),
                 LedgerEntryInput(Account.CASH, credit=payment.amount),
             ],
+            on=on,
             memo=f"Payment reversed on invoice {invoice.number}: {reason}",
         )
         self.audit(

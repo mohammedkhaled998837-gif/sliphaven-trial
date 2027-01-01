@@ -7,6 +7,7 @@ from datetime import date
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.allocation import allocate_payment
 from sliphaven.domain.payment_book import book_lines, read_book
 from sliphaven.domain.receipts import build_receipt, receipt_text
@@ -31,7 +32,7 @@ def register(root: click.Group) -> None:
 @click.option("--invoice", "invoice_id", required=True, help="Invoice id or number.")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--method", required=True, help="How it was paid: card, transfer, cash.")
-@click.option("--on", "received_on", required=True, type=DateParam())
+@click.option("--on", "received_on", required=True, type=EventDay())
 @click.option("--reference", default=None)
 @click.pass_obj
 def record(
@@ -61,7 +62,7 @@ def record(
 @payment.command("reverse")
 @click.argument("payment_id")
 @click.option("--reason", required=True, help="What happened: bounced, charged back, keyed twice.")
-@click.option("--on", "reversed_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "reversed_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def reverse(context: AppContext, payment_id: str, reason: str, reversed_on: date | None) -> None:
     """Take a payment back and put the money on the invoice again.
@@ -97,7 +98,7 @@ def reverse(context: AppContext, payment_id: str, reason: str, reversed_on: date
 @payment.command("reverse-batch")
 @click.option("--reference", required=True, help="The bank reference the whole batch carried.")
 @click.option("--reason", required=True, help="What the bank said: returned, unpaid, stopped.")
-@click.option("--on", "reversed_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "reversed_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def reverse_batch_command(
     context: AppContext, reference: str, reason: str, reversed_on: date | None
@@ -131,7 +132,7 @@ def reverse_batch_command(
 @click.option("--owner", "owner_id", required=True)
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--method", default="transfer", show_default=True)
-@click.option("--on", "received_on", required=True, type=DateParam())
+@click.option("--on", "received_on", required=True, type=EventDay())
 @click.option("--reference", default=None)
 @click.option("--dry-run", is_flag=True, help="Report the split, write nothing.")
 @click.pass_obj
@@ -217,11 +218,12 @@ def _payload(record: Payment) -> dict[str, object]:
 
 
 @payment.command("refund")
+@click.option("--payment", "payment_id", help="Return only the excess freed on this receipt.")
 @click.option("--invoice", "invoice_id", required=True, help="Invoice id or number.")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--reason", required=True, help="Why the money is going back.")
 @click.option("--method", default="transfer", show_default=True, help="How it was returned.")
-@click.option("--on", "refunded_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "refunded_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def refund(
     context: AppContext,
@@ -230,6 +232,7 @@ def refund(
     reason: str,
     method: str,
     refunded_on: date | None,
+    payment_id: str | None,
 ) -> None:
     """Hand money back against an invoice that has taken it.
 
@@ -246,6 +249,7 @@ def refund(
         method=method,
         reason=reason,
         on=refunded_on or context.clock.today(),
+        payment_id=payment_id,
         actor=context.require_actor(),
     )
     context.emit(
@@ -285,6 +289,7 @@ def receipt(context: AppContext, payment_id: str) -> None:
             "received_on": found.payment.received_on.isoformat(),
             "reference": found.payment.reference,
             "outstanding_cents": found.outstanding_after.cents,
+            "available_cents": found.available.cents,
             "settled_in_full": found.settled_in_full,
         },
         receipt_text(found),
@@ -311,6 +316,7 @@ def payments_between(context: AppContext, start: date, end: date, method: str | 
             "count": len(book.payments),
             "total_cents": book.total.cents,
             "reversed_cents": book.reversed_total.cents,
+            "reversals": [_payload(p) for p in book.reversals],
             "net_cents": book.net.cents,
             "by_method_cents": {
                 method_name: amount.cents for method_name, amount in book.by_method.items()
@@ -352,6 +358,8 @@ def import_payments(context: AppContext, source: str, dry_run: bool) -> None:
     from sliphaven.domain.bulk_payments import parse_payment_sheet, post_payments
 
     rows = parse_payment_sheet(Path(source).read_text())
+    if any(row.received_on > context.clock.today() for row in rows):
+        raise click.UsageError("a payment cannot be dated after today")
     result = post_payments(
         context.connection, context.clock, rows, actor=context.require_actor(), dry_run=dry_run
     )

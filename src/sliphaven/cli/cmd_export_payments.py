@@ -75,11 +75,7 @@ def _owners_by_invoice(connection: sqlite3.Connection, numbers: dict[str, str]) 
         """
         SELECT i.id AS invoice_id, o.name AS owner_name
           FROM invoices i
-          LEFT JOIN contracts c
-                 ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s
-                 ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
+          LEFT JOIN owners o ON o.id=json_extract(i.terms,'$.owner')
         """
     ).fetchall()
     return {

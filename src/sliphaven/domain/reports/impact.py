@@ -52,10 +52,9 @@ def preview_closure(
     rows = connection.execute(
         """
         SELECT 'contract' AS kind, c.id AS reference, c.berth_id AS berth_id,
-               c.start_date AS from_date, c.end_date AS to_date, c.status AS status
-          FROM contracts c JOIN berths b ON b.id = c.berth_id
-         WHERE c.status IN ('active', 'suspended')
-           AND c.end_date > ? AND c.start_date < ?
+               c.start_date AS from_date, c.agreed_end AS to_date, c.agreed_status AS status
+          FROM contract_terms c JOIN berths b ON b.id = c.berth_id
+         WHERE ? BETWEEN c.since AND c.until_day AND c.agreed_end > ? AND c.start_date < ?
            AND (? IS NULL OR c.berth_id = ?)
            AND (? IS NULL OR b.dock_id = ?)
         UNION ALL
@@ -68,6 +67,7 @@ def preview_closure(
          ORDER BY kind, berth_id
         """,
         (
+            date.fromordinal(period.end.toordinal() - 1).isoformat(),
             period.start.isoformat(),
             period.end.isoformat(),
             berth_id,

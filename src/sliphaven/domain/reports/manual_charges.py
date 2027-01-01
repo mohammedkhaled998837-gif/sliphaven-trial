@@ -12,11 +12,12 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import text
 
 #: The audit action a manual charge writes; a tariff line never produces one.
@@ -84,26 +85,26 @@ def _cents(detail: dict[str, object]) -> int:
 
 def build_charge_log(connection: sqlite3.Connection, period: DateRange) -> ChargeLog:
     """Read the manual charges recorded inside a window, oldest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT a.at, a.actor, a.detail, i.number AS invoice_number, o.name AS owner_name
+        SELECT coalesce(json_extract(a.detail,'$.on'),a.at) AS at, a.actor, a.detail,
+               i.number AS invoice_number, o.name AS owner_name
           FROM audit_events a
           JOIN invoices i ON i.id = a.entity_id
-          LEFT JOIN contracts c
-                 ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s
-                 ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
+          CROSS JOIN boundaries
+          LEFT JOIN owners o ON o.id = json_extract(i.terms,'$.owner')
          WHERE a.action = ?
-           AND a.at >= ? AND a.at < ?
-         ORDER BY a.at, a.rowid
+           AND NOT coalesce(json_extract(a.detail,'$.metered'),
+             json_extract(a.detail,'$.description') LIKE 'corrected meter reading of %'
+             OR json_extract(a.detail,'$.description') LIKE 'corrected water reading of %',0)
+           AND coalesce(json_extract(a.detail,'$.on'),a.at) >= first_day
+           AND coalesce(json_extract(a.detail,'$.on'),a.at) < after_last
+         ORDER BY at, a.rowid
         """,
-        (
-            CHARGE_ACTION,
-            period.start.isoformat(),
-            date.fromordinal(period.end.toordinal() + 1).isoformat(),
-        ),
-    ).fetchall()
+        period,
+        params=(CHARGE_ACTION,),
+    )
     made: list[ManualCharge] = []
     for row in rows:
         detail = _detail(text(row, "detail"))

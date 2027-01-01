@@ -34,6 +34,7 @@ class CorrectedReading:
     was: int
     now: int
     unit: str
+    actor: str
     reason: str
     rebilled: Money = field(default_factory=Money.zero)
 
@@ -118,6 +119,7 @@ def build_correction_report(
                 was=opt_integer(row, "was") or 0,
                 now=integer(row, "now"),
                 unit=spec.unit,
+                actor=text(row, "actor"),
                 reason=opt_text(row, "correct_reason") or "",
                 rebilled=Money(integer(row, "rebill_cents")),
             )

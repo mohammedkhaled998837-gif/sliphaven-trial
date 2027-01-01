@@ -69,11 +69,11 @@ def build_unbilled_work(connection: sqlite3.Connection, *, as_of: date) -> Unbil
           FROM work_orders w
           LEFT JOIN berths b ON b.id = w.berth_id
           LEFT JOIN docks d ON d.id = w.dock_id
-         WHERE w.status = 'done' AND w.cost_cents > 0 AND w.billed_cents = 0
+         WHERE w.status = 'done' AND w.cost_cents > 0 AND (w.billed_cents = 0 OR w.billed_on>?)
            AND w.completed_on IS NOT NULL AND w.completed_on <= ?
          ORDER BY w.completed_on, w.id
         """,
-        (as_of.isoformat(),),
+        (as_of.isoformat(),) * 2,
     ).fetchall()
     return UnbilledWorkReport(
         as_of=as_of,

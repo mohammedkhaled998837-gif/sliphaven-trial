@@ -71,7 +71,13 @@ def reverse_payment(
             raise ConflictError("that payment has already been reversed", payment=payment.id)
         held = invoice.get(payment.invoice_id)
         returned = refunds.total_for_invoice(held.id)
-        if returned.cents > 0:
+        if returned.cents > 0 and (
+            payment.amount > held.paid
+            or connection.execute(
+                "SELECT 1 FROM refunds WHERE payment_id=?", (payment.id,)
+            ).fetchone()
+            is not None
+        ):
             raise RuleViolation(
                 "money already went back to the owner on that invoice",
                 invoice=held.number,

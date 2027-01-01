@@ -95,7 +95,7 @@ def invoices(
 ) -> None:
     """Every invoice in a period, one row each."""
     period = period_from_options(month, start, end)
-    records = InvoiceRepository(context.connection, context.clock).list_all(period=period)
+    records = InvoiceRepository(context.connection, context.clock).register(period)
     written = write_csv(
         Path(destination),
         [

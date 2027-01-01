@@ -57,6 +57,9 @@ class CreditNoteRepository(Audited):
         issued_on: date,
         actor: str,
         unused_berth_days: bool = False,
+        revenue_kind: ChargeKind | None = None,
+        quantity_milli: int = 0,
+        charge_reversal: bool = False,
     ) -> CreditNote:
         actor = require_actor(actor)
         clean_reason = reason.strip()
@@ -72,14 +75,13 @@ class CreditNoteRepository(Audited):
                 status=invoice.status.value,
             )
         lines = self._invoices.lines_for(invoice_id)
-        limit = invoice.outstanding
         if unused_berth_days:
-            # An advance payment can leave a balance owed back to the owner.
-            # Only berth revenue changes. The utilities were still consumed.
-            lines = [line for line in lines if line.kind is ChargeKind.BERTH]
-            limit = min(
-                invoice.outstanding + invoice.paid, Money.sum(line.amount for line in lines)
-            )
+            revenue_kind = ChargeKind.BERTH
+        if revenue_kind is not None:
+            lines = [line for line in lines if line.kind is revenue_kind]
+        limit = invoice.outstanding
+        if revenue_kind in (ChargeKind.POWER, ChargeKind.WATER) or unused_berth_days:
+            limit = min(limit + invoice.paid, Money.sum(line.amount for line in lines))
         if amount > limit:
             raise ConflictError(
                 "a credit cannot exceed what the invoice still owes",
@@ -103,6 +105,9 @@ class CreditNoteRepository(Audited):
                 "id": note.id,
                 "invoice_id": note.invoice_id,
                 "number": note.number,
+                "revenue_kind": revenue_kind.value if revenue_kind else None,
+                "quantity_milli": quantity_milli,
+                "charge_reversal": int(charge_reversal),
                 "amount_cents": note.amount.cents,
                 "reason": note.reason,
                 "issued_on": note.issued_on.isoformat(),
@@ -112,6 +117,7 @@ class CreditNoteRepository(Audited):
         self._invoices.apply_credit(invoice_id, amount)
         self._ledger.post(
             reversal_entries(lines, amount),
+            on=issued_on,
             memo=f"Credit note {note.number} against invoice {invoice.number}",
         )
         self.audit(

@@ -6,7 +6,8 @@ from datetime import date
 
 import click
 
-from sliphaven.cli.kit import AppContext, DateParam
+from sliphaven.cli.kit import AppContext
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.store import UNIT_STEP, charge_stock_to_invoice
 from sliphaven.store.repositories import resolve
 from sliphaven.store.repositories.store_items import StoreItemRepository
@@ -21,7 +22,7 @@ def attach(invoices: click.Group) -> None:
 @click.argument("invoice")
 @click.argument("item_ref")
 @click.option("--quantity", required=True, type=float)
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="What it was for.")
 @click.pass_obj
 def charge_store(

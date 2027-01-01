@@ -144,11 +144,10 @@ class ContractRepository(Audited):
     def for_billing(self, period: DateRange) -> list[Contract]:
         """Include the used portion of terminated seasons, preserving the agreed term."""
         rows = self._rows(
-            f"SELECT {_COLUMNS}, bill_until FROM contracts "
-            "WHERE start_date < ? AND end_date > ? AND "
-            "(status IN ('active', 'suspended') OR (status = 'terminated' AND bill_until > ?)) "
+            f"SELECT {_COLUMNS}, bill_until FROM billable_contracts "
+            "WHERE start_date < ? AND service_end > ? "
             "ORDER BY start_date, id",
-            (period.end.isoformat(), period.start.isoformat(), period.start.isoformat()),
+            (period.end.isoformat(), period.start.isoformat()),
         )
         due = []
         for row in rows:

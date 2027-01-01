@@ -35,6 +35,17 @@ def _run(
     importer_function: Callable[..., ImportResult],
 ) -> None:
     """Run one importer against the file the operator named and print what it did."""
+    if importer_function in (import_readings, import_water, import_payments):
+        from sliphaven.domain.importing.csv_files import parse_day, read_rows
+        from sliphaven.errors import ValidationError
+
+        for row in read_rows(Path(path), ("date",)):
+            try:
+                day = parse_day(row.values["date"])
+            except ValidationError:
+                continue  # The importer reports malformed fields beside the other row errors.
+            if day > context.clock.today():
+                raise ValidationError("a transaction cannot be dated after today", line=row.line)
     _report(
         context,
         importer_function(
@@ -144,6 +155,19 @@ def _report(context: AppContext, result: ImportResult) -> None:
             ["line", "code", "reason"],
             [[str(failure.line), failure.code, failure.reason] for failure in result.failures],
         )
-    context.emit(result.payload(), body)
+    payload = result.payload()
+    if result.created and result.kind in ("reading", "water reading") and not result.dry_run:
+        import json
+
+        missing = context.connection.execute(
+            "SELECT count(*) FROM dial_intervals WHERE previous IS NULL "
+            "AND id IN (SELECT value FROM json_each(?))",
+            (json.dumps(result.created),),
+        ).fetchone()[0]
+        if missing:
+            note = f"No earlier dial for {missing} reading(s), counting from zero."
+            payload["note"] = note
+            body += "\n" + note
+    context.emit(payload, body)
     if result.failures:
         raise PartialResult(result.summary())

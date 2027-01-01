@@ -37,10 +37,19 @@ def test_a_departure_further_out_than_the_window_is_left_off(cli_yard: dict[str,
     assert wide["count"] == 1
 
 
-def test_a_boat_that_owes_on_its_stay_is_counted_unsettled(cli_yard: dict[str, object]) -> None:
+def test_a_boat_that_owes_on_its_stay_is_counted_unsettled(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     db = cli_yard["db"]
     stay = _booked_stay(cli_yard)
     ok(["stay", "checkin", stay], db=db)  # type: ignore[arg-type]
+    from datetime import date
+
+    from tests.cli_runner import invoke_streams
+
+    command = ["stay", "checkout", stay, "--on", "2027-01-05"]
+    assert invoke_streams(command, db=cli_yard)[0] == 2
+    desk_day(date(2027, 1, 5))
     ok(["stay", "checkout", stay, "--on", "2027-01-05"], db=db)  # type: ignore[arg-type]
     payload = invoke_json(["report", "departures", "--days", "14"], db=db)[1]  # type: ignore[arg-type]
     assert payload["count"] == 0

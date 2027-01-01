@@ -6,7 +6,8 @@ from datetime import date
 
 import click
 
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, table
+from sliphaven.cli.kit import AppContext, MoneyParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.store import (
     UNIT_STEP,
     count_stock,
@@ -159,7 +160,7 @@ def item_price(context: AppContext, item_ref: str, unit_cost: Money) -> None:
 @click.argument("item_ref")
 @click.option("--quantity", required=True, type=float, help="How much came in.")
 @click.option("--cost", "unit_cost", default=None, type=MoneyParam(), help="What it cost each now.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="The delivery note, in a line.")
 @click.pass_obj
 def receive(
@@ -199,7 +200,7 @@ def receive(
 @click.option("--quantity", required=True, type=float)
 @click.option("--contract", "contract_ref", default=None)
 @click.option("--berth", "berth_ref", default=None)
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="What it was for.")
 @click.pass_obj
 def issue(
@@ -249,7 +250,7 @@ def issue(
 @click.argument("keep")
 @click.argument("gone")
 @click.option("--reason", required=True, help="Why the two codes were the same thing.")
-@click.option("--on", "merged_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "merged_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def item_merge(
     context: AppContext, keep: str, gone: str, reason: str, merged_on: date | None
@@ -283,7 +284,7 @@ def item_merge(
 
 @store.command("issue-sheet")
 @click.argument("source", type=click.Path(exists=True, path_type=str))
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--dry-run", is_flag=True, help="Check the sheet and price it, issue nothing.")
 @click.pass_obj
 def issue_from_sheet(
@@ -337,7 +338,7 @@ def issue_from_sheet(
 @click.argument("item_ref")
 @click.option("--quantity", required=True, type=float)
 @click.option("--reason", required=True, help="What happened to it.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def write_off(
     context: AppContext, item_ref: str, quantity: float, reason: str, moved_on: date | None
@@ -366,7 +367,7 @@ def write_off(
 @store.command("count")
 @click.argument("item_ref")
 @click.option("--counted", required=True, type=float, help="What the shelf really holds.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="Who counted it, and when.")
 @click.pass_obj
 def count(
@@ -398,7 +399,7 @@ def count(
 @item.command("retire")
 @click.argument("item_ref")
 @click.option("--reason", required=True, help="Why the yard stopped stocking it.")
-@click.option("--on", "retired_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "retired_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option(
     "--with",
     "with_ref",

@@ -14,6 +14,9 @@ from sliphaven.periods import DateRange
 from sliphaven.spec.enums import RateUnit
 from sliphaven.store.connection import connect
 from sliphaven.store.migrations import apply_migrations
+from tests.desk_day import desk_day
+
+__all__ = ["desk_day"]
 
 OPENING_DAY = datetime(2026, 5, 1, 8, 0, tzinfo=timezone.utc)
 

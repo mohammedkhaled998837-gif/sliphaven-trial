@@ -114,16 +114,21 @@ CHECKS: tuple[Check, ...] = (
         sql=(
             "SELECT i.id AS invoice, i.number, i.paid_cents, "
             "coalesce((SELECT sum(r.amount_cents) FROM refunds r WHERE r.invoice_id = i.id), 0)"
-            " AS refunded_cents FROM invoices i WHERE refunded_cents > i.paid_cents"
+            " AS refunded_cents FROM invoices i WHERE refunded_cents > "
+            "(SELECT coalesce(sum(amount_cents),0) FROM payments "
+            "WHERE invoice_id=i.id AND reversed_on IS NULL)"
         ),
     ),
     Check(
         name="invoice.not_overpaid",
-        summary="payments and credit notes never exceed an invoice total",
+        summary="only documented credits may leave a refundable cash balance",
         sql=(
             "SELECT id AS invoice, number, total_cents, "
             "paid_cents + credited_cents + written_off_cents AS settled "
-            "FROM invoices WHERE paid_cents + credited_cents + written_off_cents > total_cents"
+            "FROM invoices i WHERE paid_cents+credited_cents+written_off_cents > total_cents "
+            "+ (SELECT coalesce(sum(amount_cents),0) FROM credit_notes n WHERE n.invoice_id=i.id "
+            "AND n.revenue_kind IN ('berth','power','water')) "
+            "OR credited_cents+written_off_cents>total_cents"
         ),
     ),
     Check(
@@ -131,12 +136,9 @@ CHECKS: tuple[Check, ...] = (
         summary="the payments less the refunds add up to the invoice's paid total",
         sql=(
             "SELECT i.id AS invoice, i.number, i.paid_cents, "
-            "coalesce(sum(p.amount_cents), 0) - coalesce("
-            "  (SELECT sum(r.amount_cents) FROM refunds r WHERE r.invoice_id = i.id), 0"
-            ") AS payments_cents "
-            "FROM invoices i LEFT JOIN payments p ON p.invoice_id = i.id "
-            "GROUP BY i.id HAVING i.paid_cents <> coalesce(sum(p.amount_cents), 0) - coalesce("
-            "  (SELECT sum(r.amount_cents) FROM refunds r WHERE r.invoice_id = i.id), 0)"
+            "coalesce(sum(m.paid),0) AS payments_cents FROM invoices i "
+            "LEFT JOIN money_movements m ON m.invoice_id=i.id "
+            "GROUP BY i.id HAVING i.paid_cents<>coalesce(sum(m.paid),0)"
         ),
     ),
     Check(

@@ -16,6 +16,7 @@ from sliphaven.clock import Clock
 from sliphaven.errors import RuleViolation, ValidationError
 from sliphaven.money import Money
 from sliphaven.spec.enums import ContractStatus
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -44,38 +45,41 @@ def expiring_contracts(
     days: int,
 ) -> list[ExpiringContract]:
     """Running contracts that end within ``days``, soonest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT c.id AS contract_id, c.vessel_id, c.end_date,
+        SELECT c.id AS contract_id, c.vessel_id, c.agreed_end AS end_date,
                o.name AS owner_name, b.code AS berth_code,
                coalesce((SELECT sum(CASE d.kind WHEN 'received' THEN d.amount_cents
                                          WHEN 'restored' THEN d.amount_cents
                                          ELSE -d.amount_cents END)
-                           FROM deposits d WHERE d.contract_id = c.id), 0) AS held,
+                           FROM deposits d WHERE d.contract_id=c.id AND d.moved_on<=?), 0) AS held,
                coalesce((SELECT sum(i.total_cents - i.paid_cents - i.credited_cents
                                     - i.written_off_cents)
-                           FROM invoices i
+                           FROM balances i
                           WHERE i.subject_kind = 'contract' AND i.subject_id = c.id
-                            AND i.status = 'issued'), 0) AS outstanding,
-               coalesce((SELECT sum(i.total_cents) FROM invoices i
+                            ), 0) AS outstanding,
+               coalesce((SELECT sum(i.total_cents) FROM balances i
                           WHERE i.subject_kind = 'contract' AND i.subject_id = c.id
-                            AND i.status = 'issued'), 0) AS billed,
+                            ), 0) AS billed,
                EXISTS (SELECT 1 FROM contracts n
                         WHERE n.vessel_id = c.vessel_id AND n.status = ?
                           AND n.id <> c.id) AS renewed
-          FROM contracts c
+          FROM (SELECT * FROM contract_terms WHERE ? BETWEEN since AND until_day) c
           JOIN owners o ON o.id = c.owner_id
           JOIN berths b ON b.id = c.berth_id
-         WHERE c.status = ? AND c.end_date >= ? AND c.end_date <= ?
-         ORDER BY c.end_date, o.name
+         WHERE c.agreed_end >= ? AND c.agreed_end <= ?
+         ORDER BY c.agreed_end, o.name
         """,
-        (
+        through=today,
+        params=(
+            today.isoformat(),
             ContractStatus.DRAFT.value,
-            ContractStatus.ACTIVE.value,
+            today.isoformat(),
             today.isoformat(),
             (today + timedelta(days=days)).isoformat(),
         ),
-    ).fetchall()
+    )
     return [
         ExpiringContract(
             contract_id=text(row, "contract_id"),

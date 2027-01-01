@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
 from sliphaven.spec.enums import ChargeKind
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -24,16 +25,16 @@ class RevenueReport:
 def revenue_for_period(connection: sqlite3.Connection, period: DateRange) -> RevenueReport:
     """Totals per charge kind for invoices issued in the period.
 
-    Voided and draft invoices contribute nothing: revenue is recognised when a
-    document is issued, not when it is prepared.
+    Voids and credits reduce revenue on their own days. Drafts have no postings.
     """
-    rows = connection.execute(
-        "SELECT l.kind AS kind, sum(l.amount_cents) AS amount "
-        "FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id "
-        "WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ? "
+    rows = movements(
+        connection,
+        "SELECT l.kind AS kind, sum((l.amount_cents-l.credited)) AS amount "
+        "FROM movements l "
+        "WHERE l.kind IS NOT NULL "
         "GROUP BY l.kind ORDER BY l.kind",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     return RevenueReport(
         period=period,
         by_kind={
@@ -43,13 +44,14 @@ def revenue_for_period(connection: sqlite3.Connection, period: DateRange) -> Rev
 
 
 def revenue_by_month(connection: sqlite3.Connection, period: DateRange) -> dict[str, Money]:
-    rows = connection.execute(
-        "SELECT substr(i.period_start, 1, 7) AS month, sum(l.amount_cents) AS amount "
-        "FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id "
-        "WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ? "
+    rows = movements(
+        connection,
+        "SELECT substr(l.day, 1, 7) AS month, sum((l.amount_cents-l.credited)) AS amount "
+        "FROM movements l "
+        "WHERE l.kind IS NOT NULL "
         "GROUP BY month ORDER BY month",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     return {text(row, "month"): Money(integer(row, "amount")) for row in rows}
 
 
@@ -82,14 +84,15 @@ def revenue_series(connection: sqlite3.Connection, period: DateRange) -> Revenue
     and which part of the tariff earned it, so a marina can see power income falling while
     berthing holds rather than reading two reports and subtracting.
     """
-    rows = connection.execute(
-        "SELECT substr(i.period_start, 1, 7) AS month, l.kind AS kind,"
-        " sum(l.amount_cents) AS amount"
-        " FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
-        " WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ?"
+    rows = movements(
+        connection,
+        "SELECT substr(l.day, 1, 7) AS month, l.kind AS kind,"
+        " sum((l.amount_cents-l.credited)) AS amount"
+        " FROM movements l"
+        " WHERE l.kind IS NOT NULL"
         " GROUP BY month, kind ORDER BY month, kind",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     months: list[str] = []
     by_kind: dict[ChargeKind, dict[str, Money]] = {}
     for row in rows:
@@ -119,17 +122,16 @@ def revenue_by_dock(connection: sqlite3.Connection, period: DateRange) -> tuple[
     A marina prices and repairs by dock, so the revenue has to be readable that way: a pontoon
     that earns the least and costs the most is a decision about the tariff, not about an owner.
     """
-    rows = connection.execute(
-        "SELECT d.name AS dock_name, l.kind AS kind, sum(l.amount_cents) AS amount"
-        " FROM invoice_lines l"
-        " JOIN invoices i ON i.id = l.invoice_id"
-        " JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id"
-        " JOIN berths b ON b.id = c.berth_id"
+    rows = movements(
+        connection,
+        "SELECT d.name AS dock_name, l.kind AS kind, sum((l.amount_cents-l.credited)) AS amount"
+        " FROM movements l"
+        " JOIN berths b ON b.id = l.berth_id"
         " JOIN docks d ON d.id = b.dock_id"
-        " WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ?"
+        " WHERE l.kind IS NOT NULL"
         " GROUP BY dock_name, kind ORDER BY dock_name, kind",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     collected: dict[str, dict[ChargeKind, Money]] = {}
     for row in rows:
         name = text(row, "dock_name")

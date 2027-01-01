@@ -107,13 +107,14 @@ def _late_fees_by_owner(
     if rate <= 0:
         return {}
     today = as_of or context.clock.today()
-    charged = LateFeeRepository(context.connection, context.clock).totals()
+    charged = LateFeeRepository(context.connection, context.clock).totals(as_of=today)
     totals: dict[str, Money] = {}
     for overdue in overdue_invoices(context.connection, today=today, grace_days=grace):
         fee = fee_still_due(
-            overdue.outstanding,
+            overdue.principal + charged.get(overdue.invoice_id, Money.zero()),
             charged=charged.get(overdue.invoice_id, Money.zero()),
             days_late=overdue.days_late,
+            later=overdue.later,
             rate_bps=rate,
         )
         totals[overdue.owner_name] = totals.get(overdue.owner_name, Money.zero()) + fee
@@ -129,9 +130,10 @@ def _fees_for(
     charged = LateFeeRepository(context.connection, context.clock).totals(as_of=on)
     return {
         row.invoice_id: fee_still_due(
-            row.outstanding,
+            row.principal + charged.get(row.invoice_id, Money.zero()),
             charged=charged.get(row.invoice_id, Money.zero()),
             days_late=row.days_late,
+            later=row.later,
             rate_bps=rate,
         )
         if not _kept_plan(context, row.invoice_id, on)

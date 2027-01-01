@@ -54,22 +54,22 @@ class MeterGapReport:
 
 _UNREAD = (
     "SELECT c.id AS contract_id, o.name AS owner_name, b.code AS berth_code, "
-    "       (SELECT max(m.read_on) FROM meter_readings m "
-    "         WHERE m.contract_id = c.id OR (m.contract_id IS NULL AND m.berth_id = c.berth_id)"
+    "       (SELECT max(m.read_on) FROM power_intervals m "
+    "         WHERE m.read_on <= ? AND m.contract_id = c.id "
     "       ) AS last_read_on, "
     "       coalesce(p.power_included_kwh_milli, 0) AS included_kwh_milli "
-    "FROM contracts c "
+    "FROM contract_terms c "
     "JOIN owners o ON o.id = c.owner_id "
     "JOIN berths b ON b.id = c.berth_id "
     "LEFT JOIN rate_plans p ON p.id = c.rate_plan_id "
-    "WHERE c.status = 'active' AND c.start_date <= ? AND c.end_date >= ? "
+    "WHERE ? BETWEEN c.since AND c.until_day AND c.start_date <= ? AND c.agreed_end > ? "
     "ORDER BY b.code"
 )
 
 
 def build_meter_gap(connection: sqlite3.Connection, *, on: date, days: int = 31) -> MeterGapReport:
     """Running contracts whose meter has not been read for ``days``, worst first."""
-    rows = connection.execute(_UNREAD, (on.isoformat(), on.isoformat())).fetchall()
+    rows = connection.execute(_UNREAD, (on.isoformat(),) * 4).fetchall()
     cutoff = on - timedelta(days=days)
     unread: list[UnreadMeter] = []
     for row in rows:

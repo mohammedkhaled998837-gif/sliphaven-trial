@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sliphaven.money import Money
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, opt_text, text
 
 
@@ -77,33 +78,28 @@ class Watchlist:
 
 def build_watchlist(connection: sqlite3.Connection, *, on: date) -> Watchlist:
     """Every owner with money outstanding, worst first: oldest debt, then the largest."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT o.id AS owner_id, o.name AS owner_name,
-               COALESCE(SUM(i.total_cents - i.paid_cents), 0) AS owed,
-               MIN(i.issued_on) AS oldest,
-               COUNT(*) AS open_invoices,
-               SUM(CASE WHEN i.disputed_on IS NOT NULL THEN 1 ELSE 0 END) AS disputing
-          FROM invoices i
-          JOIN contracts c ON c.id = i.subject_id AND i.subject_kind = 'contract'
-          JOIN owners o ON o.id = c.owner_id
-         WHERE i.status = 'issued' AND i.total_cents > i.paid_cents
-         GROUP BY o.id, o.name
-         HAVING owed > 0
-         ORDER BY owed DESC
-        """
-    ).fetchall()
+        SELECT o.id owner_id,o.name owner_name,sum(b.outstanding) owed,
+               min(b.issued_on) oldest,count(*) open_invoices,
+               sum(CASE WHEN i.disputed_on<=? AND
+                 (i.dispute_lifted_on IS NULL OR i.dispute_lifted_on>?) THEN 1 ELSE 0 END) disputing
+        FROM balances b JOIN invoices i ON i.id=b.id JOIN owners o ON o.id=b.owner_id
+        WHERE b.outstanding>0 GROUP BY o.id
+        """,
+        through=on,
+        params=(on.isoformat(),) * 2,
+    )
     planned = {
-        text(row, "owner_id")
-        for row in connection.execute(
-            """
-            SELECT DISTINCT c.owner_id AS owner_id
-              FROM payment_plans p
-              JOIN invoices i ON i.id = p.invoice_id
-              JOIN contracts c ON c.id = i.subject_id AND i.subject_kind = 'contract'
-             WHERE p.cancelled_on IS NULL
-            """
-        ).fetchall()
+        row["owner_id"]
+        for row in movements(
+            connection,
+            "SELECT b.owner_id FROM balances b JOIN payment_plans p ON p.invoice_id=b.id "
+            "WHERE p.agreed_on<=? AND (p.cancelled_on IS NULL OR p.cancelled_on>?)",
+            through=on,
+            params=(on.isoformat(),) * 2,
+        )
     }
     found = []
     for row in rows:

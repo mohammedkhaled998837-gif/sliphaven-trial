@@ -5,11 +5,8 @@ does not delete the row: the reading keeps its day and its agreement, the new nu
 old, and what the row said before and why it changed stay beside it, because a bill questioned in
 the autumn is answered by the trail rather than by anybody's memory.
 
-A month that has already been billed is the case that moves money. Without `rebill` it is refused,
-because the bill would say one thing and the meter another. With `rebill` the invoice moves by the
-same consumption at the rate it already charged, as a charge when the reading went up and a credit
-note when it went down. A settled invoice is refused either way: there is nothing left to adjust,
-and the difference belongs to a refund.
+With rebilling, each issued interval touched by the dial is repriced at its
+own terms. A paid invoice can leave the owner with a refundable balance.
 """
 
 from __future__ import annotations
@@ -20,7 +17,6 @@ from datetime import date
 
 from sliphaven.clock import Clock
 from sliphaven.domain import correction_core
-from sliphaven.errors import ConflictError
 from sliphaven.spec.entities import MeterReading
 from sliphaven.store.connection import transaction
 from sliphaven.store.repositories.meters import MeterRepository
@@ -32,6 +28,7 @@ class Correction:
 
     reading: MeterReading
     was_kwh_milli: int
+    adjustments: dict[str, int]
     invoice: str | None = None
 
     @property
@@ -60,6 +57,7 @@ def correct_reading(
     on: date,
     actor: str,
     rebill: bool = False,
+    accept_legacy: bool = False,
 ) -> Correction:
     """Replace the figure on one reading, moving the invoice when the month was already billed."""
     clean = correction_core.check_reason(reason)
@@ -67,25 +65,19 @@ def correct_reading(
     with transaction(connection):
         readings = MeterRepository(connection, clock)
         reading = readings.get(reading_id)
-        billed = correction_core.billed_invoice(connection, reading)
-        if billed is not None and not rebill:
-            raise ConflictError(
-                "that month is already billed; pass --rebill to move the invoice too",
-                invoice=billed[0],
-                month=billed[1],
-            )
-        moved = 0
-        if billed is not None:
-            moved = correction_core.move_the_bill(
-                connection,
-                clock,
-                billed[0],
-                spec=correction_core.POWER,
-                note=f"corrected meter reading of {reading.read_on.isoformat()}: {clean}",
-                moved=kwh_milli - reading.kwh_milli,
-                on=on,
-                actor=actor,
-            )
+        adjustments = correction_core.correct_intervals(
+            connection,
+            clock,
+            reading,
+            correction_core.POWER,
+            kwh_milli,
+            on=on,
+            actor=actor,
+            reason=clean,
+            rebill=rebill,
+            accept_legacy=accept_legacy,
+        )
+        moved = sum(adjustments.values())
         corrected = readings.correct(
             reading.id,
             kwh_milli=kwh_milli,
@@ -93,9 +85,11 @@ def correct_reading(
             on=on,
             actor=actor,
             rebill_cents=moved,
+            adjustments=adjustments,
         )
     return Correction(
         reading=corrected,
         was_kwh_milli=reading.kwh_milli,
-        invoice=None if billed is None else billed[0],
+        adjustments=adjustments,
+        invoice=next(iter(adjustments), None),
     )

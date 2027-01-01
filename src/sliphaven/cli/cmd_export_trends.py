@@ -85,6 +85,10 @@ def desk_day_export(context: AppContext, day: object | None, destination: str) -
         [
             *[[method, str(amount)] for method, amount in sorted(found.taken.items())],
             ["taken in total", str(found.total_taken)],
+            ["billed", str(found.billed)],
+            ["voided", str(found.voided)],
+            ["credited", str(found.credited)],
+            ["payments reversed", str(found.reversed_payments)],
             ["deposits moved", str(found.deposits_moved)],
             ["refunded", str(found.given_back)],
             ["written off", str(found.given_up)],

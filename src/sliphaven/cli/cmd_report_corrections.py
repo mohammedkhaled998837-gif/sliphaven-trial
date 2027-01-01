@@ -100,6 +100,7 @@ def meter_corrections(
                     "difference": row.difference,
                     "unit": row.unit,
                     "reason": row.reason,
+                    "actor": row.actor,
                     "rebilled_cents": row.rebilled.cents,
                 }
                 for row in found.rows
@@ -172,6 +173,7 @@ def water_correction_list(
                     "now": row.now,
                     "difference": row.difference,
                     "reason": row.reason,
+                    "actor": row.actor,
                     "rebilled_cents": row.rebilled.cents,
                 }
                 for row in found.rows

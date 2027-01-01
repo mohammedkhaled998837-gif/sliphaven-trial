@@ -6,26 +6,24 @@ the end of a month. They share a reader, so a row here and a line there cannot d
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, table
 from sliphaven.cli.report_group import report
+from sliphaven.domain.reports.late_fees import build_waiver_report
 from sliphaven.domain.reports.manual_charges import build_charge_log
 from sliphaven.domain.reports.statement import (
     AccountFee,
     AccountNote,
     AccountStatement,
-    DepositMovement,
     build_account_statement,
     owner_trend,
 )
 from sliphaven.periods import DateRange
 from sliphaven.store.repositories import resolve
-from sliphaven.store.repositories.contracts import ContractRepository
 from sliphaven.store.repositories.credit_notes import CreditNoteRepository
-from sliphaven.store.repositories.deposits import DepositRepository
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.late_fees import LateFeeRepository
 from sliphaven.store.repositories.payments import PaymentRepository
@@ -40,19 +38,9 @@ def read_account(
     owner = resolve.owner(context.connection, context.clock, owner_reference)
     invoices = InvoiceRepository(context.connection, context.clock).list_for_owner(owner.id)
     ids = [invoice.id for invoice in invoices]
-    deposits = DepositRepository(context.connection, context.clock)
-    contracts = ContractRepository(context.connection, context.clock).list_all()
-    movements = [
-        DepositMovement(
-            on=movement.moved_on,
-            contract_id=contract.id,
-            kind=movement.kind,
-            amount=movement.amount,
-        )
-        for contract in contracts
-        if contract.owner_id == owner.id
-        for movement in deposits.movements(contract.id)
-    ]
+    from sliphaven.domain.reports.statement import owner_deposits
+
+    movements = owner_deposits(context.connection, owner.id)
     numbers = {invoice.id: invoice.number for invoice in invoices}
     fees = [
         AccountFee(
@@ -71,20 +59,25 @@ def read_account(
                 reference=row.invoice_number,
                 description=f"charge typed on: {row.description} ({row.amount})",
             )
-            for row in build_charge_log(context.connection, DateRange(start, end)).rows
+            for row in build_charge_log(
+                context.connection, DateRange(start, end + timedelta(days=1))
+            ).rows
             if row.invoice_number in set(numbers.values())
         ],
         *[
             AccountNote(
-                on=record.waived_on,
-                reference=numbers.get(record.invoice_id, record.invoice_id),
-                description=f"late fee waived: {record.waive_reason} ({record.waived})",
+                on=waiver.waived_on,
+                reference=waiver.invoice_number,
+                description=f"late fee waived: {waiver.reason} ({waiver.amount})",
             )
-            for record in LateFeeRepository(context.connection, context.clock).for_invoices(ids)
-            if record.waived_on is not None and not record.waived.is_zero
+            for waiver in build_waiver_report(
+                context.connection, DateRange(start, end + timedelta(days=1))
+            ).rows
+            if waiver.invoice_number in set(numbers.values())
         ],
     ]
     return build_account_statement(
+        connection=context.connection,
         owner_id=owner.id,
         owner_name=owner.name,
         invoices=invoices,

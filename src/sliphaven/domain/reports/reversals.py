@@ -16,16 +16,8 @@ from decimal import Decimal
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, opt_text, text
-
-#: The invoice's owner: a contract bills a berth and a short stay bills a boat, so the owner comes
-#: from whichever subject the invoice was raised against.
-_JOINS = """
-          JOIN invoices i ON i.id = p.invoice_id
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
-"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,25 +82,20 @@ class ReversalReport:
 
 def build_reversal_report(connection: sqlite3.Connection, period: DateRange) -> ReversalReport:
     """Every payment taken back in the period, oldest reversal first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT p.id AS id, p.amount_cents AS amount_cents, p.method AS method,
-               p.received_on AS received_on, p.reversed_on AS reversed_on,
-               p.reverse_reason AS reverse_reason, i.number AS number,
-               i.total_cents - i.paid_cents - i.credited_cents - i.written_off_cents
-                   AS outstanding_cents,
-               o.name AS owner_name
-          FROM payments p
-          JOIN invoices i ON i.id = p.invoice_id
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
-         WHERE p.reversed_on IS NOT NULL
-           AND p.reversed_on >= ? AND p.reversed_on < ?
-         ORDER BY p.reversed_on, p.id
+        SELECT p.id,-r.paid amount_cents,p.method,p.received_on,r.day reversed_on,
+               r.description reverse_reason,r.number,o.name owner_name,
+               (SELECT sum(m.amount_cents-m.paid-m.credited-m.written)
+                FROM money_movements m WHERE m.invoice_id=r.invoice_id AND m.day<=r.day)
+                AS outstanding_cents
+        FROM movements r JOIN payments p ON p.id=r.id
+        LEFT JOIN owners o ON o.id=r.owner_id WHERE r.event='reversal'
+        ORDER BY r.day,r.id
         """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     return ReversalReport(
         period=period,
         rows=tuple(
@@ -160,11 +147,9 @@ def reversal_series(
     series: list[ReversalMonth] = []
     for label, window in labelled_months(months, ending=ending):
         found = build_reversal_report(connection, window)
-        banked = connection.execute(
-            "SELECT coalesce(sum(amount_cents), 0) FROM payments"
-            " WHERE received_on >= ? AND received_on < ?",
-            (window.start.isoformat(), window.end.isoformat()),
-        ).fetchone()
+        banked = movements(
+            connection, "SELECT coalesce(sum(paid),0) FROM movements WHERE event='payment'", window
+        )[0]
         series.append(
             ReversalMonth(
                 label=label,
@@ -203,19 +188,14 @@ def reversals_by_owner(
     """
     found = build_reversal_report(connection, period)
     paid: dict[str, Money] = {}
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT o.name AS owner_name, sum(p.amount_cents) AS paid_cents
-          FROM payments p
-          JOIN invoices i ON i.id = p.invoice_id
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
-         WHERE p.received_on >= ? AND p.received_on < ?
-         GROUP BY o.name
-        """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        SELECT o.name owner_name,sum(m.paid) paid_cents FROM movements m
+        JOIN owners o ON o.id=m.owner_id WHERE m.event='payment' GROUP BY o.id
+    """,
+        period,
+    )
     for row in rows:
         paid[text(row, "owner_name")] = Money(integer(row, "paid_cents"))
     totals: dict[str, tuple[int, Money]] = {}

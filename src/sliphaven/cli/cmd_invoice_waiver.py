@@ -7,7 +7,8 @@ from datetime import date
 import click
 
 from sliphaven.cli.cmd_invoice import invoice_payload
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam
+from sliphaven.cli.kit import AppContext, MoneyParam
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.invoicing.late_fee import waive_late_fee
 from sliphaven.money import Money
 from sliphaven.store.repositories import resolve
@@ -17,7 +18,7 @@ from sliphaven.store.repositories import resolve
 @click.option("--invoice", "invoice_id", required=True, help="Invoice id or number.")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--reason", required=True, help="Why the fee is being given back.")
-@click.option("--on", "on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def waive_fee(
     context: AppContext, invoice_id: str, amount: Money, reason: str, on: date | None

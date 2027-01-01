@@ -16,6 +16,7 @@ from decimal import Decimal
 from sliphaven.domain.reports.series import labelled_months
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -79,23 +80,23 @@ def build_power_report(connection: sqlite3.Connection, period: DateRange) -> Pow
     """Metered and billed electricity for one period, per berth."""
     metered = connection.execute(
         "SELECT b.code AS berth, sum(m.kwh_milli) AS kwh "
-        "FROM meter_readings m JOIN berths b ON b.id = m.berth_id "
+        "FROM meter_usage m JOIN berths b ON b.id = m.berth_id "
         "WHERE m.read_on >= ? AND m.read_on < ? "
         "GROUP BY b.code ORDER BY kwh DESC, b.code",
         (period.start.isoformat(), period.end.isoformat()),
     ).fetchall()
-    billed = connection.execute(
+    billed = movements(
+        connection,
         "SELECT coalesce(sum(l.quantity_milli), 0) AS kwh, "
-        "coalesce(sum(l.amount_cents), 0) AS amount "
-        "FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id "
-        "WHERE i.status = 'issued' AND l.kind = 'power' "
-        "AND i.period_start >= ? AND i.period_start < ?",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchone()
+        "coalesce(sum((l.amount_cents-l.credited)), 0) AS amount "
+        "FROM movements l "
+        "WHERE l.kind = 'power' ",
+        period,
+    )[0]
     moved = connection.execute(
-        "SELECT b.code AS berth, sum(m.kwh_milli - m.previous_kwh_milli) AS kwh "
-        "FROM meter_readings m JOIN berths b ON b.id = m.berth_id "
-        "WHERE m.read_on >= ? AND m.read_on < ? AND m.corrected_on IS NOT NULL"
+        "SELECT b.code AS berth, sum(m.correction) AS kwh "
+        "FROM meter_usage m JOIN berths b ON b.id = m.berth_id "
+        "WHERE m.read_on >= ? AND m.read_on < ? AND m.correction<>0"
         " GROUP BY b.code",
         (period.start.isoformat(), period.end.isoformat()),
     ).fetchall()
@@ -175,7 +176,7 @@ class BerthAllowance:
 _ALLOWANCE = (
     "SELECT b.code AS berth_code, coalesce(sum(m.kwh_milli), 0) AS kwh_milli, "
     "       coalesce(max(p.power_included_kwh_milli), 0) AS included "
-    "FROM meter_readings m "
+    "FROM meter_usage m "
     "JOIN berths b ON b.id = m.berth_id "
     "LEFT JOIN contracts c ON c.id = m.contract_id "
     "LEFT JOIN rate_plans p ON p.id = c.rate_plan_id "

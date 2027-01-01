@@ -83,7 +83,7 @@ def write_off_stale(
     disputed: list[str] = []
     with transaction(connection):
         for invoice in invoices.list_all(status=InvoiceStatus.ISSUED):
-            if invoice.outstanding.is_zero:
+            if invoice.outstanding.cents <= 0:
                 continue
             if invoice.disputed:
                 disputed.append(invoice.number)
@@ -134,7 +134,7 @@ def _mark_reversed(
     reversed is its own row with the day and the reason beside it.
     """
     rows = connection.execute(
-        "SELECT id, amount_cents, reason, written_on, created_at FROM write_offs"
+        "SELECT id,origin_id,amount_cents,reason,written_on,created_at FROM write_offs"
         " WHERE invoice_id = ? AND reversed_on IS NULL ORDER BY written_on, id",
         (invoice_id,),
     ).fetchall()
@@ -161,6 +161,7 @@ def _mark_reversed(
                 "id": new_id("wrf", now=clock.now()),
                 "invoice_id": invoice_id,
                 "amount_cents": left,
+                "origin_id": row["origin_id"] or row["id"],
                 "reason": str(row["reason"]),
                 "written_on": str(row["written_on"]),
                 "created_at": str(row["created_at"]),
@@ -222,6 +223,7 @@ def reverse_write_off(
                 LedgerEntryInput(Account.RECEIVABLE, debit=amount),
                 LedgerEntryInput(Account.BAD_DEBT, credit=amount),
             ],
+            on=on,
             memo=f"write-off reversed on invoice {invoice.number}: {clean}",
         )
         return invoices.reduce_written_off(invoice_id, amount, actor=actor)

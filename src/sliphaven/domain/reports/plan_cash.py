@@ -52,7 +52,7 @@ def build_plan_cash(
     promises: dict[str, tuple[list[Money], int]] = {}
     for plan in PlanRepository(connection, clock).list_all():
         view = plan_for(connection, clock, plan.invoice_id, on=on)
-        if view is None:
+        if view is None or view.plan.id != plan.id:
             continue
         for instalment in view.instalments:
             if instalment.due_on < on:

@@ -14,6 +14,7 @@ from datetime import date
 from sliphaven.domain.reports.series import month_windows
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -59,22 +60,17 @@ class RefundReport:
 
 def build_refunds(connection: sqlite3.Connection, period: DateRange) -> RefundReport:
     """Read the refunds handed back inside a window, newest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT r.refunded_on, r.amount_cents, r.method, r.reason,
-               i.number AS invoice_number, o.name AS owner_name
-          FROM refunds r
-          JOIN invoices i ON i.id = r.invoice_id
-          LEFT JOIN contracts c
-                 ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s
-                 ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
-         WHERE r.refunded_on BETWEEN ? AND ?
-         ORDER BY r.refunded_on DESC, r.id
-        """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        SELECT m.day refunded_on,-m.paid amount_cents,r.method,r.reason,
+               m.number invoice_number,o.name owner_name
+        FROM movements m JOIN refunds r ON r.id=m.id
+        LEFT JOIN owners o ON o.id=m.owner_id WHERE m.event='refund'
+        ORDER BY m.day DESC,m.id
+    """,
+        period,
+    )
     return RefundReport(
         period=period,
         rows=tuple(

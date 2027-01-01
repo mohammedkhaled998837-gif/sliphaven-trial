@@ -99,6 +99,7 @@ class RefundRepository(Audited):
                 LedgerEntryInput(Account.RECEIVABLE, debit=amount),
                 LedgerEntryInput(Account.CASH, credit=amount),
             ),
+            on=refunded_on,
             memo=f"Refund on invoice {invoice.number}: {clean_reason}",
         )
         self.audit(

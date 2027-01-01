@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import click
 
@@ -21,14 +21,13 @@ from sliphaven.domain.reports.occupancy import build_occupancy
 from sliphaven.domain.reports.writeoffs import build_write_off_report, write_off_series
 from sliphaven.money import Money
 from sliphaven.periods import month_bounds, parse_month
-from sliphaven.spec.enums import Account, ContractStatus, StayStatus
+from sliphaven.spec.enums import Account
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.contracts import ContractRepository
-from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.ledger import LedgerRepository
 from sliphaven.store.repositories.marinas import MarinaRepository
 from sliphaven.store.repositories.occupancy import OccupancyRepository
-from sliphaven.store.repositories.stays import StayRepository
 
 
 @report.command("ledger")
@@ -58,17 +57,24 @@ def summary(context: AppContext, month: str | None) -> None:
         else month_bounds(context.clock.today().year, context.clock.today().month)
     )
     berths = BerthRepository(context.connection, context.clock).list_all()
-    contracts = ContractRepository(context.connection, context.clock).list_all(
-        status=ContractStatus.ACTIVE
-    )
-    open_stays = StayRepository(context.connection, context.clock).list_all(
-        status=StayStatus.CHECKED_IN
-    )
+    contracts = ContractRepository(context.connection, context.clock).for_billing(period)
+    open_stays = context.connection.execute(
+        "SELECT id FROM occupied_stays WHERE status<>'planned' AND arrival_date<? "
+        "AND service_end>=?",
+        (period.end.isoformat(), period.end.isoformat()),
+    ).fetchall()
     windows = OccupancyRepository(context.connection, context.clock).windows(period)
     occupancy_report = build_occupancy(berths, windows, period)
-    invoices = InvoiceRepository(context.connection, context.clock)
-    outstanding = invoices.outstanding_total()
-    balances = LedgerRepository(context.connection, context.clock).trial_balance()
+    through = period.end - timedelta(days=1)
+    outstanding = Money(
+        sum(
+            row["outstanding"]
+            for row in movements(
+                context.connection, "SELECT outstanding FROM balances", through=through
+            )
+        )
+    )
+    balances = LedgerRepository(context.connection, context.clock).trial_balance(as_of=through)
     body = field_table(
         [
             ("marina", marina_record.name),

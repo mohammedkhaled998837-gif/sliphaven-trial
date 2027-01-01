@@ -7,15 +7,18 @@ in one list and miss the other.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Sequence
 
 from sliphaven.cli.kit import table
-from sliphaven.domain.readings import total_used, usage_between
+from sliphaven.domain.dials import intervals
 
 
 def usage_table(
     rows: Sequence[tuple[str, str, int, str]],
     *,
+    connection: sqlite3.Connection,
+    utility: str,
     unit: str,
     scale: int,
     empty: str,
@@ -30,8 +33,10 @@ def usage_table(
     """
     if not rows:
         return empty, [], 0
-    amounts = [amount for _id, _day, amount, _note in rows]
-    usage = usage_between(amounts)
+    dial = intervals(connection, utility, [row[0] for row in rows])
+    usage: list[int | None] = [
+        dial[key]["used"] if dial[key]["previous"] is not None else None for key, *_ in rows
+    ]
     body = table(
         ["id", "read on", unit, "used since", "note"],
         [
@@ -39,13 +44,13 @@ def usage_table(
                 reading_id,
                 read_on,
                 _shown(amount, scale),
-                _shown(usage[index].used, scale),
-                note,
+                _shown(dial[reading_id]["used"], scale),
+                note if usage[index] is not None else "Counting from zero. " + note,
             ]
             for index, (reading_id, read_on, amount, note) in enumerate(rows)
         ],
     )
-    return body, [item.used for item in usage], total_used(amounts)
+    return body, usage, sum(value or 0 for value in usage)
 
 
 def correction_note(reading: object) -> str:

@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
+from sliphaven.store.money_days import contract_balances
 from sliphaven.store.repositories.common import opt_text, text
 
 #: A season is longer than this; a window past it is the whole book.
@@ -87,36 +88,6 @@ class SeasonClose:
         return dict(sorted(totals.items(), key=lambda pair: (-pair[1], pair[0])))
 
 
-def _money_by_contract(connection: sqlite3.Connection) -> tuple[dict[str, int], dict[str, int]]:
-    """What each contract's invoices still owe, and what is still held against it."""
-    owed = {
-        text(row, "subject_id"): int(row["cents"])
-        for row in connection.execute(
-            """
-            SELECT subject_id, SUM(total_cents - paid_cents) AS cents
-              FROM invoices
-             WHERE status = 'issued' AND subject_kind = 'contract'
-             GROUP BY subject_id
-            """
-        ).fetchall()
-    }
-    held = {
-        text(row, "contract_id"): int(row["cents"])
-        for row in connection.execute(
-            """
-            SELECT contract_id, SUM(
-                       CASE kind WHEN 'received' THEN amount_cents
-                                 WHEN 'restored' THEN amount_cents
-                                 ELSE -amount_cents END
-                   ) AS cents
-              FROM deposits
-             GROUP BY contract_id
-            """
-        ).fetchall()
-    }
-    return owed, held
-
-
 def build_season_close(
     connection: sqlite3.Connection, *, on: date, window_days: int = 120
 ) -> SeasonClose:
@@ -131,17 +102,16 @@ def build_season_close(
     rows = connection.execute(
         """
         SELECT c.id AS contract_id, c.owner_id AS owner_id, o.name AS owner_name,
-               b.code AS berth_code, c.end_date AS ends_on, c.vessel_id AS vessel_id
-          FROM contracts c
+               b.code AS berth_code, c.agreed_end AS ends_on, c.vessel_id AS vessel_id
+          FROM (SELECT * FROM contract_terms WHERE ? BETWEEN since AND until_day) c
           JOIN owners o ON o.id = c.owner_id
           JOIN berths b ON b.id = c.berth_id
-         WHERE c.status IN ('active', 'suspended')
-           AND c.end_date > ? AND c.end_date <= ?
-         ORDER BY c.end_date, o.name
+         WHERE c.agreed_end > ? AND c.agreed_end <= ?
+         ORDER BY c.agreed_end, o.name
         """,
-        (on.isoformat(), horizon.isoformat()),
+        (on.isoformat(), on.isoformat(), horizon.isoformat()),
     ).fetchall()
-    owed, held = _money_by_contract(connection)
+    owed, held = contract_balances(connection, on)
     cover = {
         text(row, "vessel_id"): date.fromisoformat(text(row, "expires_on"))
         for row in connection.execute(
@@ -170,10 +140,11 @@ def next_unread_berths(connection: sqlite3.Connection, *, on: date) -> list[str]
         """
         SELECT b.code AS code, MAX(r.read_on) AS last_read
           FROM berths b
-          LEFT JOIN meter_readings r ON r.berth_id = b.id
+          LEFT JOIN power_intervals r ON r.berth_id = b.id AND r.read_on<=?
          GROUP BY b.id, b.code
          ORDER BY b.code
-        """
+        """,
+        (on.isoformat(),),
     ).fetchall()
     stale = []
     for row in rows:

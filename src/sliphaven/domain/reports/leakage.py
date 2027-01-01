@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
-from sliphaven.store.repositories.common import integer
+from sliphaven.store.money_days import movements
 
 #: The four ways a bill is reduced without anybody paying it.
 KINDS = ("fee waivers", "credit notes", "write-offs", "reversed payments")
@@ -54,70 +54,47 @@ class Leakage:
         return max(taken, key=lambda kind: taken[kind].cents)
 
 
-def _cents(connection: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> Money:
-    row = connection.execute(sql, params).fetchone()
-    return Money(integer(row, "cents") if row is not None else 0)
-
-
 def build_leakage(connection: sqlite3.Connection, *, period: DateRange) -> Leakage:
-    """What a month gave away, by kind, against the bills it raised."""
-    start = period.start.isoformat()
-    end = period.end.isoformat()
-    given = {
-        "fee waivers": _cents(
-            connection,
-            "SELECT COALESCE(SUM(waived_cents), 0) AS cents FROM invoice_late_fees"
-            " WHERE waived_on IS NOT NULL AND waived_on >= ? AND waived_on < ?",
-            (start, end),
-        ),
-        "credit notes": _cents(
-            connection,
-            "SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM credit_notes"
-            " WHERE issued_on >= ? AND issued_on < ?",
-            (start, end),
-        ),
-        "write-offs": _cents(
-            connection,
-            "SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM write_offs"
-            " WHERE written_on >= ? AND written_on < ?",
-            (start, end),
-        ),
-        "reversed payments": _cents(
-            connection,
-            "SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM payments"
-            " WHERE reversed_on IS NOT NULL AND reversed_on >= ? AND reversed_on < ?",
-            (start, end),
-        ),
-    }
-    billed = _cents(
+    """Count fee credits once, under waivers, even if a general credit includes fees."""
+    row = movements(
         connection,
-        "SELECT COALESCE(SUM(total_cents), 0) AS cents FROM invoices"
-        " WHERE status <> 'void' AND period_start >= ? AND period_start < ?",
-        (start, end),
-    )
-    return Leakage(period=period, given=given, billed=billed)
+        """
+        SELECT coalesce(sum(m.amount_cents),0) billed,
+               coalesce(sum(m.written),0) losses,
+               coalesce(-sum(m.paid) FILTER (WHERE m.event='reversal'),0) reversed,
+               coalesce(sum(m.credited) FILTER (WHERE n.revenue_kind IS NOT 'late_fee'),0) notes,
+               (SELECT coalesce(sum(amount_cents),0) FROM dated_waivers) waived
+        FROM movements m LEFT JOIN credit_notes n ON m.event='credit' AND n.id=m.id
+        """,
+        period,
+    )[0]
+    given = {
+        "fee waivers": Money(row["waived"]),
+        "credit notes": Money(row["notes"]),
+        "write-offs": Money(row["losses"]),
+        "reversed payments": Money(row["reversed"]),
+    }
+    return Leakage(period=period, given=given, billed=Money(row["billed"]))
 
 
 def months_with_leakage(
     connection: sqlite3.Connection, *, since: date, until: date
 ) -> list[tuple[str, Money]]:
     """Every month in the window that gave something away, oldest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT substr(day, 1, 7) AS month, SUM(cents) AS cents FROM (
-            SELECT waived_on AS day, waived_cents AS cents FROM invoice_late_fees
-             WHERE waived_on IS NOT NULL
+        SELECT substr(day,1,7) month,sum(cents) cents FROM (
+            SELECT waived_on day,amount_cents cents FROM dated_waivers
             UNION ALL
-            SELECT issued_on, amount_cents FROM credit_notes
+            SELECT m.day,m.credited FROM movements m JOIN credit_notes n ON n.id=m.id
+             WHERE m.event='credit' AND n.revenue_kind IS NOT 'late_fee'
             UNION ALL
-            SELECT written_on, amount_cents FROM write_offs
+            SELECT day,written FROM movements WHERE written<>0
             UNION ALL
-            SELECT reversed_on, amount_cents FROM payments WHERE reversed_on IS NOT NULL
-        )
-         WHERE day >= ? AND day < ?
-         GROUP BY month
-         ORDER BY month
+            SELECT day,-paid FROM movements WHERE event='reversal'
+        ) GROUP BY month ORDER BY month
         """,
-        (since.isoformat(), until.isoformat()),
-    ).fetchall()
+        DateRange(since, until),
+    )
     return [(str(row["month"]), Money(int(row["cents"]))) for row in rows]

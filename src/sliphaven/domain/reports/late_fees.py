@@ -15,6 +15,7 @@ from datetime import date
 from sliphaven.domain.reports.series import labelled_months, month_windows
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,21 +55,21 @@ class LateFeeReport:
 
 def build_late_fee_report(connection: sqlite3.Connection, period: DateRange) -> LateFeeReport:
     """Every fee charged on a day inside ``period``, oldest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
         SELECT f.charged_on, f.days_late, f.rate_bps, f.amount_cents,
-               coalesce(f.waived_cents, 0) AS waived_cents,
+               coalesce((SELECT sum(amount_cents) FROM fee_waivers w
+                  WHERE w.fee_id=f.id AND w.waived_on<?),0) AS waived_cents,
                i.number AS invoice_number, o.name AS owner_name
-          FROM invoice_late_fees f
+          FROM dated_fees f
           JOIN invoices i ON i.id = f.invoice_id
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          JOIN owners o ON o.id = COALESCE(c.owner_id, s.owner_id)
-         WHERE f.charged_on >= ? AND f.charged_on < ?
+          JOIN owners o ON o.id = json_extract(i.terms,'$.owner')
          ORDER BY f.charged_on, i.number
         """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+        params=(period.end.isoformat(),),
+    )
     fees = tuple(
         LateFeeLine(
             charged_on=date.fromisoformat(str(row["charged_on"])),
@@ -114,21 +115,19 @@ class WaiverReport:
 
 def build_waiver_report(connection: sqlite3.Connection, period: DateRange) -> WaiverReport:
     """Every fee waived inside a window, oldest first, with the reason on the record."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT f.waived_on, f.waived_cents, f.waive_reason,
+        SELECT w.waived_on,w.amount_cents AS waived_cents,w.reason AS waive_reason,
                i.number AS invoice_number, o.name AS owner_name
-          FROM invoice_late_fees f
+          FROM dated_waivers w JOIN invoice_late_fees f ON f.id=w.fee_id
           JOIN invoices i ON i.id = f.invoice_id
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          JOIN owners o ON o.id = COALESCE(c.owner_id, s.owner_id)
+          JOIN owners o ON o.id = json_extract(i.terms,'$.owner')
          WHERE coalesce(f.waived_cents, 0) > 0
-           AND f.waived_on >= ? AND f.waived_on < ?
-         ORDER BY f.waived_on, i.number
+         ORDER BY w.waived_on, i.number
         """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     return WaiverReport(
         period=period,
         rows=tuple(
@@ -186,7 +185,7 @@ def fee_series(connection: sqlite3.Connection, *, months: int, ending: DateRange
             FeeMonth(
                 month=label,
                 charged=report.total,
-                waived=report.waived,
+                waived=build_waiver_report(connection, window).total,
                 invoices=len(report.fees),
             )
         )

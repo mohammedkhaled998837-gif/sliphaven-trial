@@ -15,12 +15,14 @@ import sqlite3
 from dataclasses import dataclass
 
 from sliphaven.clock import Clock
+from sliphaven.domain.invoicing.posting import post_invoice
 from sliphaven.errors import ConflictError, ValidationError
 from sliphaven.spec.charges import ChargeLine
 from sliphaven.spec.entities import Invoice
 from sliphaven.spec.enums import InvoiceStatus
 from sliphaven.store.connection import transaction
 from sliphaven.store.repositories.invoices import InvoiceRepository
+from sliphaven.store.repositories.ledger import LedgerRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,14 @@ def reissue_invoice(
             issue=issue,
             actor=actor,
         )
+        connection.execute(
+            "UPDATE invoices SET terms=(SELECT terms FROM invoices WHERE id=?) WHERE id=?",
+            (original.id, replacement.id),
+        )
+        if issue:
+            post_invoice(
+                LedgerRepository(connection, clock), invoice_number=replacement.number, lines=lines
+            )
     return Reissued(original=original, replacement=replacement, lines=len(lines))
 
 
@@ -87,3 +97,18 @@ def _same_lines(invoices: InvoiceRepository, original: Invoice) -> list[ChargeLi
         )
         for line in invoices.lines_for(original.id)
     ]
+
+
+def issue_draft(
+    connection: sqlite3.Connection, clock: Clock, record: Invoice, actor: str
+) -> Invoice:
+    """Issuing the draft and its receivable is one transaction."""
+    invoices = InvoiceRepository(connection, clock)
+    with transaction(connection):
+        updated = invoices.issue(record.id, actor=actor)
+        post_invoice(
+            LedgerRepository(connection, clock),
+            invoice_number=record.number,
+            lines=_same_lines(invoices, record),
+        )
+        return updated

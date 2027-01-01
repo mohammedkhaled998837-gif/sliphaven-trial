@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import click
 
@@ -24,7 +24,9 @@ def contract_statement(context: AppContext, contract_id: str, start: date, end: 
     the same before handing a deposit back. The lines come from that contract's own invoices,
     so nothing from another berth appears.
     """
-    found = contract_account(context.connection, context.clock, contract_id, DateRange(start, end))
+    found = contract_account(
+        context.connection, context.clock, contract_id, DateRange(start, end + timedelta(days=1))
+    )
     running = found.running_balances()
     body = (
         table(

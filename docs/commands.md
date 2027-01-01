@@ -558,29 +558,57 @@ day is refused.
 
 | command | what it does |
 | --- | --- |
-| `meter record --berth ID (--contract ID | --stay ID) --on DATE --kwh N` | record consumption for the interval ending on that date |
+| `meter record --berth ID (--contract ID | --stay ID | --vacant) --on DATE --kwh N [--opening N]` | record the dial in kWh |
 | `meter history READING` | everything the office did to one reading: who read it, who changed it, and what the change moved |
-| `meter correct READING --kwh N --reason TEXT [--on DATE] [--rebill]` | write the right figure on a reading that was keyed wrong, keeping what it said before, and move the invoice when asked |
-| `water correct READING --litres N --reason TEXT [--on DATE] [--rebill]` | write the right figure on a water reading that was keyed wrong, and move the bill when asked |
+| `meter correct READING --kwh N --reason TEXT [--on DATE] [--rebill] [--accept-legacy]` | write the right figure on a reading that was keyed wrong, keeping what it said before, and move the invoice when asked |
+| `water correct READING --litres N --reason TEXT [--on DATE] [--rebill] [--accept-legacy]` | write the right figure on a water reading that was keyed wrong, and move the bill when asked |
 | `water history READING` | everything the office did to one water reading |
 | `water list [--contract ID | --stay ID]` | water readings for one agreement |
 | `meter swap BERTH --old-serial S --new-serial S --closing N [--opening N] [--on DATE] [--reason TEXT]` | change the meter on a berth and close the old one's reading |
 | `meter swaps BERTH` | every meter change on one berth, oldest first |
 | `meter list [--contract ID | --stay ID | --berth CODE]` | readings for one agreement, or one berth across its agreements |
 
+### Reading the dial
+
+Read on the last day of each month and at handovers. The previous dial on the berth
+is the starting point, even across contracts and stays. The first reading without a
+known start counts from zero and says so. Supply `--opening N` with the first
+reading for a boat to state its arrival figure. A month with no reading bills
+zero metered units. The entire difference belongs to the next reading's month.
+
+For example, with a zero start, these dials give 200 kWh in May and 90 in June.
+
+```bash
+sliphaven meter record --berth A1 --contract ID --on 2026-05-07 --kwh 50 --opening 0
+sliphaven meter record --berth A1 --contract ID --on 2026-05-14 --kwh 100
+sliphaven meter record --berth A1 --contract ID --on 2026-05-31 --kwh 200
+sliphaven invoice run --month 2026-05
+sliphaven meter record --berth A1 --contract ID --on 2026-06-30 --kwh 290
+sliphaven invoice run --month 2026-06
+```
+
+On an empty berth use `meter record --berth A1 --vacant --on DATE --kwh N`
+or `water record --berth A1 --vacant --on DATE --litres N`. When the next boat
+arrives, give its opening dial if it differs from the last figure. The intervening
+units go to nobody. The single-month `report leakage`, `report power` and
+`report water` show the relevant units separately as
+`vacant_kwh_milli` and `vacant_litres`. Without readings at the boundaries
+the office cannot distinguish unoccupied use. The lists show each interval.
+In JSON, `consumed_milli` and `consumed_litres` include an assumed zero start.
+The older `total_used_*` fields cover only intervals with a known previous dial.
+
+`report power-trend`, `report water-trend`, `report power-allowance` and
+`report power-spikes` use differences. `report unread` and `report meter-gap`
+check the boat's own readings. A late reading that would change the following
+billed interval is refused, including on import.
+
 ## meter swap
 
-`sliphaven meter swap A1 --old-serial M-1001 --new-serial M-2200 --closing 412 [--opening 0] --on
-2026-07-15 --reason "the old one stopped counting"` records the day a berth changed meter and closes
-the old meter's reading on it. The closing figure is written as a reading against whatever contract or
-stay is on the berth that day, so the month's power is the old meter's last figure plus the new
-meter's first, rather than one number that reads as a spike on one side of the change and a refund on
-the other.
-
-A berth with nobody on it still gets the change recorded, because the meter belongs to the pillar and
-not to whoever is moored there this month. `meter swaps BERTH` prints the serial history, oldest
-first, and the reason each change was made. A second change on the same berth on the same day is
-refused, and so is a meter that comes back with the serial it went out with.
+`sliphaven meter swap A1 --old-serial M1 --new-serial M2 --closing 412 --opening 0
+--on 2026-07-15` closes one dial and starts the other. Starting from zero, a
+reading of 400, a closing dial of 412, and a new dial of 30 give 400 + 12 + 30 =
+442 kWh. The same reset applies on a vacant berth. `meter swaps A1` shows the
+serial history. Swap figures are fixed. The new dial is read after the swap day.
 
 ## meter history
 
@@ -595,11 +623,28 @@ meter actually showed on a reading that was keyed wrong. The row keeps its day a
 the interval it covers does not move; what it said before and why it changed stay beside it, and the
 list prints a note on the row, including what the bill moved by when `--rebill` was used.
 
-A month that has already been billed is refused unless `--rebill` is passed: the invoice would say
-one thing and the meter another. With `--rebill` the invoice moves by the same consumption at the
-rate it already charged, as a charge when the reading went up and a credit note when it went down,
-and the reading keeps the figure it moved the bill by. A settled invoice is refused either way,
-because there is nothing left to adjust and the difference belongs to a refund.
+Use `--rebill` on an issued invoice, including one paid in full. The office prices the entire
+interval again using the original blocks and included units, then subtracts the utility amount
+already billed, including earlier corrections. The difference posts on the correction day
+(`--on`, today by default). At 25 cents for the first 100 kWh and 30 cents above that,
+150 to 180 adds 9.00. Going from 180 to 120 next credits 18.00. Each change stays in
+`meter history READING` and `report meter-corrections`, even when it moves no money.
+For an open dispute, use `invoice resolve INVOICE --note TEXT` first. Follow any
+write-off reversal instructions before retrying. No refund or void is needed to correct a bill.
+
+Correcting the last reading in May also changes the first interval in June.
+If both were billed, the output lists both invoice numbers and differences
+(`adjustments` in JSON, in cents). At 20 cents through 50 kWh, 35 through 150
+and 60 above, correcting 200 to 210 adds 6.00 to May and credits 3.50 to June.
+Both post on the correction day. `report account` shows each movement once.
+`report manual-charges` excludes automatic corrections. If the next period has
+yet to be billed, the corrected difference is used when the first bill goes out.
+`meter history` and `water history` retain the invoice differences with the change.
+
+Upgrade 50 keeps the old amounts and reported units. If the old sum differs
+from the dial calculation, inspect `invoice show NUMBER` for each affected bill.
+Only after review repeat `meter correct` or `water correct` with
+`--rebill --accept-legacy`. This also reconciles the earlier counting error.
 
 A correction also has to keep the meter counting up, so it cannot go below the reading before it or
 above the one after.
@@ -615,17 +660,67 @@ changed the figure and what the change moved.
 the meter actually showed on a water reading that was keyed wrong. The rules are the same as
 `meter correct`: the row keeps its day and its agreement, what it said before and why it changed stay
 beside it, the figure has to keep the meter counting up, and a month that is already billed is
-refused unless `--rebill` is passed, which moves the invoice by the same water at the rate it charged.
+refused unless `--rebill` is passed. The original water tariff applies to all the litres together.
+Rounding happens once before subtracting what was billed. Repeat corrections and paid invoices
+work as for power. Use `water history READING` or `report water-corrections --month YYYY-MM`.
+
+## Money dates
+
+Use the actual business day. Reports for a month include its first day and stop before the
+first day of the next month.
+`report account`, `report contract-account` and `payment book` include the last day supplied
+to `--to`. On a past day, `report season-close`, `report departures`,
+`report renewals`, `report season-turn`, `report deposit-return` and `report deposits`
+use contract ends known at the cutoff where a date is supplied. The same end history
+applies to churn, closure impact, unread, meter-gap and unbilled reports.
+
+An original monthly contract run belongs to its service month. Its posting day is
+the issue day inside that month, otherwise the first service day. A stay posts when issued.
+A replacement, correction, credit, refund, reversal or recovery belongs to its own day.
+Use `invoice list --month YYYY-MM` or `export invoices --month YYYY-MM --out PATH` for the
+register at the end of the month. Use `invoice show NUMBER` for the live balance. Unissued
+drafts stay out of the register unless explicitly requested with `invoice list --status draft`.
+`export ledger` writes the posting day and retains the original creation time in storage.
+A genuinely earlier receipt can be entered later with its actual `payment record --on` date.
+`export payments` keeps the owner billed even after the contract changes hands.
+`dock show --on DATE` uses occupancy on that day. `report reminders --on DATE` uses the
+balance, dispute and reminders known through that date. `report fee-accrual --on DATE`
+checks whether a dispute was open on that day. Fuel and store date ranges use the
+day of each movement. Deposit balances include only movements through the requested day.
+
+The following commands refuse a future day for a completed transaction.
+
+- `invoice run` for a future month, `invoice charge`, `invoice charges`, `invoice charge-reverse`,
+  `invoice charge-fuel`, `invoice charge-store`, `invoice charge-sublet`, `invoice credit`,
+  `invoice dispute`, `invoice resolve`, `invoice write-off`, `invoice write-off-stale`,
+  `invoice late-fee` and `invoice waive-fee`.
+- `payment record`, `payment allocate`, `payment reverse`, `payment reverse-batch`, `payment refund`,
+  `payment import`, `import payments` and the agreement, revision and cancellation days of a
+  `payment plan`. Instalment due dates can be in the future.
+- `contract close`, `contract deposit take`, `refund`, `forfeit`, `restore`, `apply`, `unapply`
+  and `transfer`, and `stay checkout`. A future `invoice run` or `contract close` can be previewed
+  with `--dry-run`.
+- `meter record`, `meter swap`, `meter correct`, `water record`, `water correct`, `import meters`
+  and `import water`. A new reading inside an already billed interval is refused. Correct
+  the existing reading with `--rebill` or record a separately priced missing charge with
+  `invoice charge`.
+- `fuel deliver`, `fuel sell`, `fuel loss`, `fuel dip`, `store count`, `store issue`,
+  `store issue-sheet`, `store receive`, `store write-off`, `store item merge`, `store item retire`,
+  `store order receive`, `work done`, `work step done` and `work bill`.
+
+Upgrade 49 runs when the database opens. It uses dated records and the audit trail to recover
+posting dates. Check standard error for an **Unknown day** warning. It names the affected
+record. Dated reports exclude that movement until its day can be established.
 
 ## invoice
 
 | command | what it does |
 | --- | --- |
-| `invoice run --month YYYY-MM [--dry-run]` | bill every active contract; a second run finds the invoices instead of duplicating them |
+| `invoice run --month YYYY-MM [--dry-run]` | bill contracts in force in the month, including those terminated since, once each |
 | `invoice list [--status STATUS] [--month YYYY-MM]` | invoices with their balances |
 | `invoice show INVOICE_ID` | one invoice with its lines, its reminders, its credit notes and its late fees |
 | `invoice issue INVOICE_ID` | issue a draft |
-| `invoice void INVOICE_ID --reason TEXT` | void an invoice that has taken no payment |
+| `invoice void INVOICE_ID --reason TEXT` | void an invoice with no remaining payment or credit |
 | `invoice credit --invoice ID --amount MONEY --reason TEXT --on DATE` | issue a credit note against an invoice that has already taken money |
 | `invoice write-off-stale --older-than N --reason TEXT [--on DATE] [--dry-run]` | write off the whole book's debt older than N days, in one pass |
 | `invoice charge --invoice ID --kind K --description TEXT --amount M [--on DATE]` | put a charge the tariff does not cover on an invoice that has gone out |
@@ -685,7 +780,8 @@ asks what they were charged for, and what the yard counts for the visitor share 
 ## export statement
 
 `sliphaven export statement --owner OWNER --from --to --out` writes one owner's
-charges and payments with a running balance, and now also the deposit movements
+charges and payments from `--from` up to but excluding `--to`. It uses the descriptions
+from the account, with a running balance and the deposit movements
 on their contracts: a `deposit` column carries what was received and refunded,
 and the summary line reports what is still held. The running balance stays a
 receivables figure; a deposit is a liability and is reported separately rather
@@ -752,8 +848,8 @@ with a season of arrears is a conversation about that pontoon.
 
 `sliphaven report aged --month 2026-12` ages what every owner owes at the end of a window:
 one row per owner with the 30/60/90 buckets, the total owed and the oldest bucket still
-holding money, plus the totals in the footer. Each invoice is aged from the day it was issued
-against the money that had actually arrived by that day.
+holding money, plus the totals in the footer. The original charge keeps its age. Later increases age separately.
+The fee calculation rounds the combined daily amounts once and excludes late fees from principal.
 
 ## report owner-trend
 
@@ -784,7 +880,7 @@ share is how the desk takes money.
 
 `sliphaven report reversals --month 2026-05` lists the payments taken back in the period with the
 invoice, the owner, the method, how long the money sat on the books and the reason, and how much is
-owed again only because the money came back.
+owed again at the close of the reversal day.
 
 ## report renewal-value
 
@@ -986,7 +1082,10 @@ got it, the invoice is left exactly as it was.
 `sliphaven invoice charge-reverse --invoice ID --amount M --reason TEXT --on DATE` takes a charge
 back off an invoice that has already gone out: a credit note for the money with the reason on it,
 so the invoice owes less and the revenue reverses. Nothing is deleted, because the bill the owner
-was sent said it.
+was sent said it. On this invoice, date any new manual charge on or after the reversal.
+For example, after a reversal on 11 December use `invoice charge --invoice ID --kind water
+--description "Metered water" --amount 10.00 --on 2026-12-11`. Separate purchases on one day
+can still be entered separately.
 
 ## invoice charge-sublet
 
@@ -1057,7 +1156,12 @@ period and lines, and the difference between the two totals is printed so the of
 anything moved.
 
 Only a void invoice is raised again, and the reason the first one went is required. `--draft` leaves
-the replacement for the office to read before it goes out.
+the replacement for the office to read before it goes out. `invoice issue` posts the draft
+and `invoice void` can discard an unissued draft without posting. A void of an issued bill
+also restores any write-off. Follow the amounts shown by a refusal to undo a deposit with
+`contract deposit unapply` or return cash with `payment refund`. An invoice with existing
+credits stays on the books. Use `invoice credit` for any remaining reduction. For an extra line on a replacement use `invoice charge --invoice
+NUMBER --kind KIND --description TEXT --amount MONEY --on DATE` on or after replacement issue.
 
 ## invoice resolve
 
@@ -1111,7 +1215,8 @@ figures come from the movements, not from what the contract agreed.
 ## report desk-day
 
 `sliphaven report desk-day [--on DATE]` is the sheet the office reads before the day starts: what
-came in, method by method, what deposits moved, what was refunded, what was written off, how many
+came in by method, bills and extra charges, voids, credits, payment reversals,
+deposits moved, refunds, write-offs, how many
 invoices were queried and what is still held for owners. Each figure comes from the report that
 owns it, and a day where nothing happened says so.
 
@@ -1151,7 +1256,7 @@ rent is the case it was taken for: the list is what `contract deposit apply` wor
 ## report deposit-flow
 
 `sliphaven report deposit-flow --month 2026-06` shows what deposits came in, went back and
-were kept in a month, with the opening balance, the net movement and the closing balance. It
+were kept or applied to bills in a month, with opening, net and closing figures. It
 says whether the figures reconcile: opening plus what moved must be what is held at the end.
 
 ## report deposits
@@ -1179,7 +1284,7 @@ ledger.
 | `report takings [--month YYYY-MM | --from DATE --to DATE]` | payments received, day by day, split by the method they came in, with what was later taken back |
 | `report cash [--month YYYY-MM]` | money in, money out, and the balance the marina is standing on |
 | `report collections [--month YYYY-MM] [--as-of DATE] [--months N] [--by-owner]` | what a month's billing came to, and how much of it was collected, credited, written off or still owed |
-| `report write-offs [--month YYYY-MM]` | money the marina gave up on, with the reason behind each decision |
+| `report write-offs [--month YYYY-MM]` | write-offs with reasons, with later recoveries shown as negative amounts in their own month |
 | `report compliance [--on DATE] [--notice-days N]` | boats whose insurance or registration is missing, expired or about to run out |
 
 ## vessel document
@@ -1393,15 +1498,9 @@ received in the window, one row per day, one column per method, and a total row.
 is read against the drawer and the bank slip at the end of the day, so the figures
 come from the payments themselves rather than from invoice totals.
 
-A payment that was taken back later still shows on the day it arrived, because that is the day the
-drawer counted it: the `taken back` column carries what came off that day's money and `net` is what
-the day is worth now.
-
-`report cash` answers a different question (where the marina's money stands) and
-`report collections` a third (what a month's billing came to). A payment that
-arrived in cash and one that arrived by transfer are the same money to the ledger
-and different money to a person counting a drawer, which is why the method is a
-column here and a footnote nowhere.
+A payment stays on its receipt day. The taken-back column shows reversals on their own
+days, so a day can have negative net takings. The same applies to `report dock-takings`,
+`report takings-trend` and `payment book`. Refunds appear in `report refunds` and `report cash`.
 
 ## report closures-ahead
 
@@ -1421,44 +1520,13 @@ few days to be drafted before the boat counts as gone.
 
 ## report collections
 
-`sliphaven report collections --month 2026-05 [--months N] [--by-owner | --by-dock]` shows what a
-month's billing came to and how much of it was settled. `--by-dock` splits the month by pontoon:
-invoices, billed, collected and still owed per dock, largest debt first. With `--months` it
-repeats by month, which is how a pontoon that is getting worse shows up.
-
-## report collections
-
-`sliphaven report collections --month 2026-05 [--months N]` answers a third month-end
-question,
-different from the two beside it: we billed this much for May, how much of it is
-in? `report cash` follows the bank, so a transfer that arrives in June for an
-April invoice lands in June; `report aging` follows the age of a debt, so it says
-nothing about which billing the debt came from. Collections follows the invoices
-raised for that month's periods and counts everything that settled one of them,
-whenever it happened.
-
-The figures have to satisfy one identity: what the invoices charged, late fees
-included, equals what was collected plus credited plus written off plus what is
-still owed. The report carries that as a property and prints a line when it does
-not hold, because a report that quietly fails to add up is worse than no report.
-`collected_share` is the fraction of the billing that arrived as money, and is
-zero for a month that billed nothing rather than a division by zero.
-
-`--months N` repeats the report backwards from that month and adds a total row,
-which is how a season reads: one month says how that billing did, a run of them
-says whether collection is getting slower. The series is oldest first, and its
-total balances only when every month in it does.
-
-`--as-of DATE` reads the settlements only up to that day, so a month-end position
-can be read after the fact: a transfer that arrived in July is not counted against
-May when the question is what May looked like. The balance is then the month's
-charge less what had settled it by that day, which makes the identity hold by
-construction rather than by a reconciliation nobody can see.
-
-`--by-owner` splits one month by owner, largest amount still owed first, which is
-the list the office works from when it chases the money. Each owner's row carries
-the same identity as the month, and the footer names any owner whose row does not
-add up.
+`sliphaven report collections --month 2026-05 [--months N] [--as-of DATE] [--by-owner | --by-dock]`
+shows the change in receivables. Billed plus late fees less collections, credits and write-offs
+equals the change shown as still owed. A June receipt for May work counts in June. A month
+with only a 500.00 receipt shows ?500.00 still owed. Use `report accounts` for closing balances.
+Refunds and payment reversals reduce collections on their own days. Recoveries reduce write-offs.
+`--as-of` cuts the window short. `collected_share` is zero when nothing was charged.
+`--months` prints the months oldest first. The owner and dock breakdowns use the same days.
 
 ## export closures
 
@@ -1496,14 +1564,19 @@ month's billing per owner, one row each, with the columns `report collections`
 adds up: billed, late fees, collected, credited, written off and still owed.
 `--months N` writes a run of months ending on that one, so a season goes into one
 file, and `--as-of DATE` reads the settlements only up to that day, the same rule
-the report follows. A month with no billing writes the header and nothing else, which is a file
-a spreadsheet opens without argument.
+the report follows. A month with no movements writes just the header.
 
 ## water
 
 `sliphaven water record --berth BERTH --contract CONTRACT --on DATE --litres N`
-records what went through a berth's water meter, and `water list --contract`
-reads them back. The reading is litres for the interval ending on that day.
+records the dial in litres. Use `--stay ID` for a visitor instead of `--contract`.
+Use `--opening N` with the first dial or `--vacant` without an agreement as for
+power. `water list --contract ID` shows the differences.
+
+Use `sliphaven water swap A1 --on 2026-07-15 --old-serial W1 --new-serial W2
+--closing 412 --opening 10` to change a water meter. Both dials are in litres.
+Use `sliphaven water swaps A1` to see the history. As with power, record the
+replacement's next reading after the change day.
 
 A tariff that carries `--water-per-m3` prices those litres: the monthly run adds
 one line per contract with metered water, and closing a stay adds one for the
@@ -1574,7 +1647,8 @@ they came in. With no month it writes the current one.
 ## export desk-day
 
 `sliphaven export desk-day [--on DATE] --out FILE.csv` writes the day's money as a file: what came
-in by method, what deposits moved, what was refunded, what was written off and what is held.
+in by method, bills, voids, credits, payment reversals, deposit movements, refunds, write-offs
+and what is held.
 
 ## export account
 
@@ -1742,7 +1816,7 @@ the season still lands. `--activate` puts the imported contracts in force.
 
 ### import water
 
-`sliphaven import water --file water.csv` records one water reading per row from a sheet with
+`sliphaven import water --file water.csv` records one water dial figure per row from a sheet with
 `berth, date, litres`, attaching each to whichever agreement held that berth that day. A reading
 already on file counts as skipped, so the same sheet can be run twice, and a row for a berth nobody
 was on is named with its line number.
@@ -1751,7 +1825,7 @@ was on is named with its line number.
 
 `sliphaven import meters --file readings.csv [--dry-run]` records the readings
 dock staff write down on their round. The file needs `berth`, `date` and `kwh`
-columns; the consumption is the interval ending on that date, in kWh to three
+columns. Enter the dial in kWh to three
 decimals, and dates are read as `YYYY-MM-DD`, `DD/MM/YYYY` or `DD.MM.YYYY`.
 
 A row names no agreement, because nobody on the pontoon knows contract ids: the
@@ -1875,16 +1949,17 @@ over a closed range of days, with the total to bank and a line per method for th
 paying-in slip. The total is the sum of the rows above it. A window wider than 400 days is
 refused as a report rather than a drawer.
 
-A payment that was taken back later is marked with the day it came back and still counts in the
-total, because the drawer did take it; the book adds a line saying how much was taken back and what
-was kept, and the per-method kept totals are what the paying-in slip is written from.
+The book counts receipts on the day received. It subtracts reversals from the kept total
+by method in the range containing the reversal day, even for an earlier receipt. Later
+reversals leave the original range unchanged.
 
 ## payment receipt
 
 `sliphaven payment receipt --payment pay_...` prints the slip the desk hands an owner: the
 invoice, what was received and by which method, the reference if there was one, and what
 is still owed. It reads the invoice's own balance a second later, so the slip and the
-screen cannot disagree.
+screen cannot disagree. A paid bill reduced by a correction shows the refundable excess as
+`available_cents` in JSON. The latest receipts are released first.
 
 ## payment reverse-batch
 
@@ -1900,6 +1975,10 @@ month early"` records money handed back. The three ways to reduce what an invoic
 are different: a credit note says the marina charged too much and reduces the bill, a
 write-off says the marina will never see the money, and a refund says the marina has the
 money and is giving it back — the only one of the three that moves cash out.
+
+Add `--payment PAYMENT_ID` to `payment refund --invoice INVOICE --amount MONEY --reason TEXT`
+to return only excess available on that receipt. This form refuses a second return of the
+same excess. Omit it for an ordinary refund that reopens debt.
 
 A refund can never exceed what the invoice has taken, and the refunds on one invoice can
 never exceed its payments, which is checked when the refund is recorded and again by
@@ -2542,6 +2621,8 @@ water correct
 water history
 water list
 water record
+water swap
+water swaps
 waitlist add
 waitlist expire
 waitlist list
@@ -2568,8 +2649,8 @@ work reopen
 ## report meter-swaps
 
 `sliphaven report meter-swaps --from 2026-07-01 --to 2026-08-01 [--berth A1]` lists every meter
-change in a window with both serials and the reading on each side, and totals the consumption the old
-meters were closed at. It is the answer to the question a bill that jumps gets: the figure the owner
+change in a window with both serials and the reading on each side, and totals the old
+meters' closing dial figures. It is the answer to the question a bill that jumps gets: the figure the owner
 reads off the pillar is a different meter's figure, and this says when it changed and what it said
 before it went. A window longer than a year is refused as a report rather than a question about one
 bill.

@@ -55,14 +55,17 @@ class SpikeReport:
         return tuple(sorted(self.rows, key=lambda row: -row.ratio)[:limit])
 
 
-def _series(connection: sqlite3.Connection) -> dict[str, list[tuple[date, int]]]:
+def _series(connection: sqlite3.Connection, on: date) -> dict[str, list[tuple[date, int]]]:
     """Every berth's readings, oldest first."""
     rows = connection.execute(
         """
-        SELECT berth_id, read_on, kwh_milli
-          FROM meter_readings
+        SELECT p.berth_id,p.read_on,p.used-coalesce((
+          SELECT sum(delta) FROM dial_adjustments a WHERE a.id=p.id AND a.day>? AND a.conversion=0
+        ),0) kwh_milli FROM power_intervals p
+        WHERE p.read_on<=? AND coalesce(contract_id,stay_id) IS NOT NULL
          ORDER BY berth_id, read_on
-        """
+        """,
+        (on.isoformat(), on.isoformat()),
     ).fetchall()
     series: dict[str, list[tuple[date, int]]] = {}
     for row in rows:
@@ -93,7 +96,7 @@ def build_spike_report(
     """The berths whose latest reading is out of line with their own history."""
     if ratio < 1.5:
         raise ValidationError("a spike has to be at least half again the usual", given=ratio)
-    series = _series(connection)
+    series = _series(connection, on)
     candidates: list[tuple[str, date, int, float, int]] = []
     for berth_id, readings in series.items():
         if len(readings) < LEAST_READINGS:

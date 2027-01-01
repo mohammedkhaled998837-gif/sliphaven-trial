@@ -57,17 +57,87 @@ sliphaven plan add --code MED-SUMMER-MONTH --class medium --season summer \
     --unit month --amount 1240.00 --effective-from 2026-01-01 \
     --tier 100:25 --tier open:30
 
-sliphaven contract create --owner OWNER_ID --vessel VESSEL_ID --berth BERTH_ID \
+sliphaven contract create --owner OWNER_ID --vessel US-1234 --berth A1 \
     --plan MED-SUMMER-MONTH --start 2026-05-01 --end 2026-11-01
 sliphaven contract activate CONTRACT_ID
 
-sliphaven meter record --berth BERTH_ID --contract CONTRACT_ID --on 2026-05-31 --kwh 150
+sliphaven meter record --berth A1 --contract CONTRACT_ID --on 2026-05-31 --kwh 150
 sliphaven invoice run --month 2026-05
 sliphaven report summary --month 2026-05
 ```
 
 Every command takes `--json` for machine readable output, either before or
 after the command name.
+
+## Read the dial on the last day of each month
+
+Record what the dial shows. The May reading above starts at zero because there
+is no earlier figure. The desk says when it makes this assumption. If the
+meter already reads 500 on arrival, add `--opening 500` to the first reading.
+For example a dial of 650 then bills 150. Water works the same way in litres.
+
+On the same berth, 240 at the end of June after 150 in May means 90 kWh.
+At this tariff June costs 1,240.00 plus 22.50. A month without a reading
+bills no metered units. The next reading includes the whole difference.
+
+```bash
+sliphaven meter record --berth A1 --contract CONTRACT_ID --on 2026-06-30 --kwh 240
+sliphaven invoice run --month 2026-06
+sliphaven report power --month 2026-06
+```
+
+Keep the final dial when a boat leaves. A new boat picks up from that figure.
+To separate vacant use, record the empty berth with `meter record --berth A1
+--vacant --on DATE --kwh N` or supply the arrival dial with the new boat's
+first reading. The difference is shown separately in `report power`. Without
+a handover reading there is no way to measure the vacant part.
+
+For a meter change in July, record the final dial and the new opening together.
+
+```bash
+sliphaven meter swap A1 --on 2026-07-15 --old-serial M1 --new-serial M2 --closing 412 --opening 0
+sliphaven meter record --berth A1 --contract CONTRACT_ID --on 2026-07-31 --kwh 30
+```
+
+With June ending at 240, July uses (412 - 240) + (30 - 0) = 202 kWh.
+
+## Correct a reading after billing
+
+Keep the reading ID from `meter record` and the invoice number from `invoice run`.
+For the May bill the first 100 kWh cost 25.00 and the next 50 cost 15.00.
+The May bill is 1,280.00. If the dial actually showed 180, run these commands on
+the day you find the mistake. Substitute the IDs printed by the commands above.
+
+```bash
+sliphaven meter list --contract CONTRACT_ID
+sliphaven meter correct READING_ID --kwh 180 --reason "Checked the dial photo" --rebill
+sliphaven meter history READING_ID
+sliphaven invoice show INVOICE_NUMBER
+sliphaven report revenue --month 2026-05 --months 1
+```
+
+The last 30 kWh cost 9.00. If June was billed at 240, June usage falls from
+90 to 60 and the command also credits its invoice 7.50. Both amounts post
+today. If you only ran May, only May's invoice is involved. If May was paid,
+only 9.00 is due on it. If you do this in July, May still shows 1,280.00. Use `sliphaven report meter-corrections
+--month 2026-07` and `sliphaven report revenue --month 2026-07 --months 1`
+to check the July movement. Another correction from 180 to 120 gives an 18.00
+credit on May and, if June was billed at 240, increases June from 60 to
+120 kWh. The office that already took 1,280.00 on May now holds 9.00 too
+much on that receipt.
+
+```bash
+sliphaven meter correct READING_ID --kwh 120 --reason "Confirmed the final log" --rebill
+sliphaven payment list --invoice INVOICE_NUMBER
+sliphaven payment receipt --payment PAYMENT_ID
+```
+
+If you return the 9.00, record it once with `sliphaven payment refund --invoice
+INVOICE_NUMBER --payment PAYMENT_ID --amount 9.00 --reason "Meter credit"`.
+The receipt shows the available excess. For water use `sliphaven water correct
+READING_ID --litres 600 --reason "Checked the dial photo" --rebill` and
+`sliphaven water history READING_ID`. A tariff revision leaves the billed terms
+in place. See [the command guide](docs/commands.md#money-dates) for cutoffs and upgrades.
 
 ## What it does
 

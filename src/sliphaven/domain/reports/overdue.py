@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from sliphaven.money import Money
-from sliphaven.spec.enums import InvoiceStatus
-from sliphaven.store.repositories.common import integer, opt_text, text
+from sliphaven.store.money_days import movements, open_amounts
+from sliphaven.store.repositories.common import text
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +24,8 @@ class OverdueInvoice:
     due_on: date
     days_late: int
     outstanding: Money
+    later: list[tuple[int, int]]
+    principal: Money
 
 
 def overdue_invoices(
@@ -33,33 +35,25 @@ def overdue_invoices(
     grace_days: int,
 ) -> list[OverdueInvoice]:
     """Issued invoices still owing money after the grace period, oldest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT i.id AS invoice_id, i.number, i.issued_on, i.total_cents, i.paid_cents,
-               i.credited_cents, i.written_off_cents, o.name AS owner_name
-          FROM invoices i
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id)
-         WHERE i.status = ?
+        SELECT i.id AS invoice_id, i.number, o.name AS owner_name
+          FROM balances i JOIN owners o ON o.id = i.owner_id
          ORDER BY i.issued_on, i.number
         """,
-        (InvoiceStatus.ISSUED.value,),
-    ).fetchall()
+        through=today,
+    )
     found: list[OverdueInvoice] = []
+    portions = open_amounts(connection, today, by_issue=True)
+    cutoff = today - timedelta(days=grace_days)
     for row in rows:
-        outstanding = Money(
-            integer(row, "total_cents")
-            - integer(row, "paid_cents")
-            - integer(row, "credited_cents")
-            - integer(row, "written_off_cents")
-        )
-        issued = opt_text(row, "issued_on")
-        if outstanding.is_zero or issued is None:
+        due = [part for part in portions.get(row["invoice_id"], []) if part[0] < cutoff]
+        if not due:
             continue
-        due_on = date.fromisoformat(issued) + timedelta(days=grace_days)
-        if due_on >= today:
-            continue
+        first = due[0][0]
+        due_on = first + timedelta(days=grace_days)
+        outstanding = Money(sum(amount for _, _, amount in due))
         found.append(
             OverdueInvoice(
                 invoice_id=text(row, "invoice_id"),
@@ -68,6 +62,12 @@ def overdue_invoices(
                 due_on=due_on,
                 days_late=(today - due_on).days,
                 outstanding=outstanding,
+                principal=Money(sum(amount for _, kind, amount in due if kind != "late_fee")),
+                later=[
+                    (amount, (day - first).days)
+                    for day, kind, amount in reversed(due)
+                    if day > first and kind != "late_fee"
+                ],
             )
         )
     found.sort(key=lambda item: item.days_late, reverse=True)

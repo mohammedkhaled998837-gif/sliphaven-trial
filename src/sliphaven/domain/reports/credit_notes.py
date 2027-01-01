@@ -13,19 +13,16 @@ from datetime import date
 
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
-_NOTES = (
-    "SELECT n.id, n.number, n.invoice_id, n.amount_cents, n.reason, n.issued_on, "
-    "       i.number AS invoice_number, o.name AS owner_name "
-    "FROM credit_notes n "
-    "JOIN invoices i ON i.id = n.invoice_id "
-    "LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id "
-    "LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id "
-    "LEFT JOIN owners o ON o.id = coalesce(c.owner_id, s.owner_id) "
-    "WHERE n.issued_on >= ? AND n.issued_on < ? "
-    "ORDER BY n.issued_on, n.number"
-)
+_NOTES = """
+ SELECT n.id,n.number,n.invoice_id,sum(m.credited) amount_cents,n.reason,m.day issued_on,
+        m.number invoice_number,o.name owner_name
+ FROM movements m JOIN credit_notes n ON n.id=m.id
+ LEFT JOIN owners o ON o.id=m.owner_id WHERE m.event='credit'
+ GROUP BY n.id ORDER BY m.day,n.number
+ """
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +61,7 @@ class CreditNoteReport:
 
 def build_credit_note_report(connection: sqlite3.Connection, period: DateRange) -> CreditNoteReport:
     """Every credit note raised inside the window, oldest first."""
-    rows = connection.execute(_NOTES, (period.start.isoformat(), period.end.isoformat())).fetchall()
+    rows = movements(connection, _NOTES, period)
     return CreditNoteReport(
         period=period,
         rows=tuple(

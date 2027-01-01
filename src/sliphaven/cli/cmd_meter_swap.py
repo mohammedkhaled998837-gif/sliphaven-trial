@@ -10,6 +10,7 @@ import click
 from sliphaven.cli.cmd_export import export
 from sliphaven.cli.csvout import write_csv
 from sliphaven.cli.kit import AppContext, DateParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.meter_swap import MeterChange, swap_meter
 from sliphaven.domain.meter_swap_report import build_meter_swap_report
 from sliphaven.spec.entities import MeterSwap
@@ -46,10 +47,10 @@ def _payload(swap: MeterSwap) -> dict[str, object]:
 
 @click.command("swap")
 @click.argument("berth")
-@click.option("--on", "swapped_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "swapped_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--old-serial", required=True, help="The serial on the meter coming off.")
 @click.option("--new-serial", required=True, help="The serial on the meter going on.")
-@click.option("--closing", required=True, type=int, help="Consumption the old meter ended on, kWh.")
+@click.option("--closing", required=True, type=int, help="Final dial on the old meter, kWh.")
 @click.option("--opening", default=0, show_default=True, type=int, help="What the new meter reads.")
 @click.option("--reason", default="", help="Why the meter changed, in a line.")
 @click.pass_obj
@@ -90,7 +91,14 @@ def swap(
         lines.append(f"that reading is on {change.billed_to}, so the month adds up")
     else:
         lines.append("nothing is signed on that berth, so the reading is only on the swap")
-    context.emit(_change_payload(change), "\n".join(lines))
+    from sliphaven.domain.dials import neighbours
+
+    payload = _change_payload(change)
+    prior, _ = neighbours(context.connection, "meter", change.swap.berth_id, change.swap.swapped_on)
+    if prior is None:
+        payload["note"] = "No earlier dial, counting from zero."
+        lines.append(str(payload["note"]))
+    context.emit(payload, "\n".join(lines))
 
 
 @click.command("swaps")

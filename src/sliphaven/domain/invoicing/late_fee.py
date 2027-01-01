@@ -156,6 +156,29 @@ def _refuse_charge(
     return principal, days_late, late_on
 
 
+def additions(connection: sqlite3.Connection, invoice: Invoice, on: date) -> list[tuple[int, int]]:
+    """Offsets for increases still outstanding, measured from issue."""
+    from sliphaven.store.money_days import open_amounts
+
+    parts = open_amounts(connection, on, by_issue=True, invoice_id=invoice.id).get(invoice.id, [])
+    return [
+        (amount, (day - invoice.issued_on).days)
+        for day, kind, amount in reversed(parts)
+        if kind != "late_fee" and invoice.issued_on and day > invoice.issued_on
+    ]
+
+
+def _earned(principal: Money, days: int, rate: int, later: list[tuple[int, int]] | None) -> Money:
+    """Settle oldest principal first, and round the sum of cent-days once."""
+    left = principal.cents
+    weighted = left * days
+    for amount, offset in later or ():
+        portion = min(left, amount)
+        weighted -= portion * min(offset, days)
+        left -= portion
+    return amount_for(Money(weighted), days_late=1, rate_bps=rate)
+
+
 def accrual_for(
     invoice: Invoice,
     *,
@@ -165,6 +188,7 @@ def accrual_for(
     charged: Money | None = None,
     on_plan: bool = False,
     stop_after_days: int | None = None,
+    later: list[tuple[int, int]] | None = None,
 ) -> Accrual:
     """The fee this invoice has earned by ``on``, or a refusal saying why not."""
     already = charged if charged is not None else Money.zero()
@@ -177,7 +201,7 @@ def accrual_for(
         on_plan=on_plan,
         stop_after_days=stop_after_days,
     )
-    accrued = amount_for(principal, days_late=days_late, rate_bps=rate_bps)
+    accrued = _earned(principal, days_late, rate_bps, later)
     if accrued.is_zero:
         raise RuleViolation(
             "the fee rounds to nothing at that rate",
@@ -194,7 +218,14 @@ def accrual_for(
     )
 
 
-def fee_still_due(outstanding: Money, *, charged: Money, days_late: int, rate_bps: int) -> Money:
+def fee_still_due(
+    outstanding: Money,
+    *,
+    charged: Money,
+    days_late: int,
+    rate_bps: int,
+    later: list[tuple[int, int]] | None = None,
+) -> Money:
     """What a sweep would charge today, for a report that quotes without charging.
 
     The same arithmetic the charge uses, so the figure the office reads and the
@@ -203,7 +234,7 @@ def fee_still_due(outstanding: Money, *, charged: Money, days_late: int, rate_bp
     principal = outstanding - charged
     if principal.cents <= 0 or days_late <= 0 or rate_bps <= 0:
         return Money.zero()
-    accrued = amount_for(principal, days_late=days_late, rate_bps=rate_bps)
+    accrued = _earned(principal, days_late, rate_bps, later)
     remainder = accrued - charged
     return remainder if remainder.cents > 0 else Money.zero()
 
@@ -217,10 +248,12 @@ def late_fee_for(
     charged: Money | None = None,
     on_plan: bool = False,
     stop_after_days: int | None = None,
+    later: list[tuple[int, int]] | None = None,
 ) -> LateFee:
     """The fee to charge now: what the days have earned, less what is charged."""
     accrual = accrual_for(
         invoice,
+        later=later,
         on=on,
         grace_days=grace_days,
         rate_bps=rate_bps,
@@ -273,6 +306,7 @@ def charge_late_fee(
             )
         fee = late_fee_for(
             invoice,
+            later=additions(connection, invoice, on),
             on=on,
             grace_days=grace_days,
             rate_bps=rate_bps,
@@ -287,6 +321,7 @@ def charge_late_fee(
             kind=ChargeKind.LATE_FEE,
             description=(f"Late fee to day {fee.days_late} at {rate_bps / 100:.2f}% a year"),
             amount=fee.amount,
+            on=on,
             actor=actor,
         )
         fees.record(
@@ -302,6 +337,7 @@ def charge_late_fee(
                 LedgerEntryInput(Account.RECEIVABLE, debit=fee.amount),
                 LedgerEntryInput(Account.LATE_FEE_REVENUE, credit=fee.amount),
             ),
+            on=on,
             memo=f"Late fee on invoice {invoice.number}",
         )
     return fee
@@ -358,7 +394,8 @@ def charge_overdue_late_fees(
     too_old: list[str] = []
     totals = fees.totals()
     for overdue in overdue_invoices(connection, today=on, grace_days=grace_days):
-        if invoices.get(overdue.invoice_id).disputed:
+        document = invoices.get(overdue.invoice_id)
+        if document.disputed:
             under_dispute.append(overdue.number)
             continue
         if _kept_plan(connection, clock, overdue.invoice_id, on):
@@ -371,9 +408,13 @@ def charge_overdue_late_fees(
             already.append(overdue.number)
             continue
         if fee_still_due(
-            overdue.outstanding,
+            min(
+                document.outstanding,
+                overdue.principal + totals.get(overdue.invoice_id, Money.zero()),
+            ),
             charged=totals.get(overdue.invoice_id, Money.zero()),
             days_late=overdue.days_late,
+            later=overdue.later,
             rate_bps=rate_bps,
         ).is_zero:
             settled.append(overdue.number)
@@ -461,6 +502,7 @@ def waive_late_fee(
             invoice_id=invoice_id,
             amount=amount,
             reason=f"late fee waived: {clean}",
+            revenue_kind=ChargeKind.LATE_FEE,
             issued_on=on,
             actor=actor,
         )
@@ -501,20 +543,22 @@ def accrual_preview(
     from sliphaven.store.repositories.late_fees import LateFeeRepository
 
     fees = LateFeeRepository(connection, clock)
+    totals = fees.totals(as_of=on)
     lines: list[AccrualLine] = []
     invoices = InvoiceRepository(connection, clock)
     for overdue in overdue_invoices(connection, today=on, grace_days=grace_days):
         invoice = invoices.get(overdue.invoice_id)
-        charged = fees.total_for_invoice(invoice.id)
+        charged = totals.get(invoice.id, Money.zero())
         view = plan_for(connection, clock, invoice.id, on=on)
         fee = fee_still_due(
-            invoice.outstanding,
+            overdue.principal + charged,
             charged=charged,
             days_late=overdue.days_late,
+            later=overdue.later,
             rate_bps=rate_bps,
         )
         blocked = ""
-        if invoice.disputed:
+        if invoice.disputed_as_of(on):
             blocked = "under dispute"
         elif view is not None and view.on_track:
             blocked = "on a plan being kept"

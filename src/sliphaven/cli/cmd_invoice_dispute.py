@@ -11,7 +11,8 @@ from datetime import date
 
 import click
 
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, listing, table
+from sliphaven.cli.kit import AppContext, MoneyParam, listing, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.disputes import dispute_invoice, lift_dispute
 from sliphaven.domain.invoicing.charges import MANUAL_KINDS, add_charge
 from sliphaven.domain.invoicing.write_off_sweep import (
@@ -25,7 +26,7 @@ from sliphaven.store.repositories import resolve
 @click.command("dispute")
 @click.argument("invoice_id")
 @click.option("--reason", required=True, help="What the owner says is wrong.")
-@click.option("--on", "on_day", default=None, type=DateParam(), help="The day it was raised.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="The day it was raised.")
 @click.pass_obj
 def dispute(context: AppContext, invoice_id: str, reason: str, on_day: date | None) -> None:
     """Stop the fees and the chasing on an invoice the owner is querying.
@@ -56,7 +57,7 @@ def dispute(context: AppContext, invoice_id: str, reason: str, on_day: date | No
 @click.command("resolve")
 @click.argument("invoice_id")
 @click.option("--note", default="", help="What the office found, in a line.")
-@click.option("--on", "on_day", default=None, type=DateParam(), help="The day it was answered.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="The day it was answered.")
 @click.pass_obj
 def resolve_dispute(context: AppContext, invoice_id: str, note: str, on_day: date | None) -> None:
     """Lift a dispute: the invoice is an ordinary debt again.
@@ -104,7 +105,7 @@ def register(root: click.Group) -> None:
     help="How many days the money has to have been owed.",
 )
 @click.option("--reason", required=True, help="Why the marina is giving up on it.")
-@click.option("--on", "on_day", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--dry-run", is_flag=True, help="List what would be written off; write nothing.")
 @click.pass_obj
 def write_off_stale(
@@ -164,7 +165,7 @@ def write_off_stale(
 )
 @click.option("--description", required=True, help="What it was, in a line.")
 @click.option("--amount", required=True, type=MoneyParam(), help="How much it comes to.")
-@click.option("--on", "on_day", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def charge(
     context: AppContext,
@@ -207,7 +208,7 @@ def charge(
 
 @click.command("charges")
 @click.option("--from-file", "source", required=True, type=click.Path(exists=True, path_type=str))
-@click.option("--on", "on_day", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--dry-run", is_flag=True, help="Check the sheet and say what it would charge.")
 @click.pass_obj
 def charges(context: AppContext, source: str, on_day: date | None, dry_run: bool) -> None:

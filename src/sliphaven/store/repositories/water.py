@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date
 
-from sliphaven.domain import correction_core
+from sliphaven.domain import dials
 from sliphaven.errors import ConflictError, NotFoundError, ValidationError
 from sliphaven.ids import new_id
 from sliphaven.periods import DateRange
@@ -76,32 +76,17 @@ class WaterReadingRepository(Audited):
             stay_id=stay_id,
             read_on=read_on,
         )
-        previous = self._row(
-            "SELECT litres, read_on FROM water_readings WHERE berth_id = ? "
-            "AND contract_id IS ? AND stay_id IS ? AND read_on < ? "
-            "ORDER BY read_on DESC LIMIT 1",
-            (berth_id, contract_id, stay_id, read_on.isoformat()),
-        )
-        if previous is not None and int(previous["litres"]) > litres:
-            # The same rule as the power meter: water does not un-flow, and a lower
-            # reading after a higher one is a typo that under-bills.
-            raise ConflictError(
-                "a reading cannot be lower than the one before it",
-                berth_id=berth_id,
-                given_litres=litres,
-                previous_litres=int(previous["litres"]),
-                previous_read_on=str(previous["read_on"]),
-            )
         if self._row(
             "SELECT 1 FROM water_readings WHERE berth_id = ? AND read_on = ? "
             "AND contract_id IS ? AND stay_id IS ?",
             (berth_id, read_on.isoformat(), contract_id, stay_id),
         ):
-            raise ConflictError(
+            raise dials.DuplicateReading(
                 "a water reading already exists for that berth, day and agreement",
                 berth_id=berth_id,
                 read_on=read_on.isoformat(),
             )
+        dials.check_dial(self._connection, "water", berth_id, read_on, litres)
         reading = WaterReading(
             id=new_id("wtr", now=self._clock.now()),
             berth_id=berth_id,
@@ -142,6 +127,7 @@ class WaterReadingRepository(Audited):
         on: date,
         actor: str,
         rebill_cents: int = 0,
+        adjustments: dict[str, int] | None = None,
     ) -> WaterReading:
         """Write a new number on a water reading that was keyed wrong, keeping what it said before.
 
@@ -152,31 +138,11 @@ class WaterReadingRepository(Audited):
         if litres < 0:
             raise ValidationError("a water reading cannot be negative", given=litres)
         reading = self.get(reading_id)
-        if reading.corrected:
-            raise ConflictError(
-                "that reading has already been corrected",
-                reading_id=reading.id,
-                corrected_on=reading.corrected_on.isoformat() if reading.corrected_on else "",
-            )
-        before = correction_core.neighbour(
-            self._connection,
-            correction_core.WATER,
-            berth_id=reading.berth_id,
-            contract_id=reading.contract_id,
-            stay_id=reading.stay_id,
-            read_on=reading.read_on,
-            before=True,
+        if reading.corrected_on and on < reading.corrected_on:
+            raise ConflictError(f"repeat the correction with --on {reading.corrected_on} or later")
+        dials.check_dial(
+            self._connection, "water", reading.berth_id, reading.read_on, litres, correcting=True
         )
-        after = correction_core.neighbour(
-            self._connection,
-            correction_core.WATER,
-            berth_id=reading.berth_id,
-            contract_id=reading.contract_id,
-            stay_id=reading.stay_id,
-            read_on=reading.read_on,
-            before=False,
-        )
-        correction_core.check_ladder(correction_core.WATER, litres, before=before, after=after)
         self._connection.execute(
             "UPDATE water_readings SET litres = ?, previous_litres = ?,"
             " corrected_on = ?, correct_reason = ?, rebill_cents = ? WHERE id = ?",
@@ -191,6 +157,9 @@ class WaterReadingRepository(Audited):
                 "read_on": reading.read_on.isoformat(),
                 "was_litres": reading.litres,
                 "now_litres": litres,
+                "on": on.isoformat(),
+                "rebill_cents": rebill_cents,
+                "adjustments": adjustments or {},
                 "reason": reason,
             },
             actor=actor,
@@ -219,13 +188,17 @@ class WaterReadingRepository(Audited):
 
     def litres_for_stay(self, stay_id: str) -> int:
         """Everything the meter saw for one stay, in litres."""
-        return sum(reading.litres for reading in self.list_for_stay(stay_id))
+        return int(
+            self._connection.execute(
+                "SELECT coalesce(sum(used),0) FROM water_intervals WHERE stay_id=?", (stay_id,)
+            ).fetchone()[0]
+        )
 
     def totals_for_period(self, *, subject_kind: str, period: DateRange) -> dict[str, int]:
         """Total per subject, in one query, for the agreements that have readings."""
         return totals_by_subject(
             self._connection,
-            table="water_readings",
+            table="water_intervals",
             quantity="litres",
             subject_kind=subject_kind,
             period=period,

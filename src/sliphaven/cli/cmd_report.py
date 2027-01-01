@@ -16,10 +16,9 @@ from sliphaven.cli.kit import (
     table,
 )
 from sliphaven.cli.report_group import report
-from sliphaven.domain.reports.aging import build_aging
+from sliphaven.domain.reports.aging import aged_at
 from sliphaven.domain.reports.deposits import deposits_held
 from sliphaven.domain.reports.revenue import revenue_by_month, revenue_for_period
-from sliphaven.spec.enums import InvoiceStatus
 from sliphaven.store.repositories.invoices import InvoiceRepository
 
 
@@ -57,8 +56,7 @@ def revenue(context: AppContext, month: str | None, start: date | None, end: dat
 def aging(context: AppContext, as_of: date) -> None:
     """Receivables by how long they have been outstanding."""
     repository = InvoiceRepository(context.connection, context.clock)
-    invoices = repository.list_all(status=InvoiceStatus.ISSUED)
-    result = build_aging(invoices, as_of, settled=repository.settled_as_of(as_of))
+    result = aged_at(context.connection, repository.list_all(), as_of)
     body = listing(
         ["bucket", "amount"],
         [[name, str(result.buckets[name])] for name in result.buckets],

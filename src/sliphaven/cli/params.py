@@ -53,6 +53,19 @@ class DateParam(_StrictType):
         return parse_date(value)
 
 
+class EventDay(DateParam):
+    """An actual desk transaction, as opposed to a plan or a report cutoff."""
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
+        from sliphaven.cli.context import AppContext
+
+        day = super().convert(value, param, ctx)
+        app = ctx.find_object(AppContext) if ctx else None
+        if app and day and day > app.clock.today():
+            self.fail(f"cannot be dated after today ({app.clock.today()})", param, ctx)
+        return day
+
+
 class CsvParam(click.ParamType[list[str]]):
     """A comma separated list of identifiers."""
 

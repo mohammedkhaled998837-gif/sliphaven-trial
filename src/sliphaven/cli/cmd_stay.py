@@ -7,6 +7,7 @@ from datetime import date
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, table, yes_no
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.invoicing.stay_close import close_stay
 from sliphaven.domain.lifecycle import STAY_TRANSITIONS, require_transition
 from sliphaven.domain.no_show import mark_no_show
@@ -132,7 +133,7 @@ def checkin(context: AppContext, stay_id: str, tide: int) -> None:
 
 @stay.command("checkout")
 @click.argument("stay_id")
-@click.option("--on", required=True, type=DateParam(), help="The day the boat left.")
+@click.option("--on", required=True, type=EventDay(), help="The day the boat left.")
 @click.pass_obj
 def checkout(context: AppContext, stay_id: str, on: date) -> None:
     """Close a stay, invoice it and record the departure."""

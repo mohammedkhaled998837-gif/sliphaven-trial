@@ -212,10 +212,27 @@ def plan_for(
 ) -> PlanView | None:
     """The plan on an invoice as it stands on a day, or nothing when it has none."""
     plans = PlanRepository(connection, clock)
-    plan = plans.for_invoice(invoice_id)
+    plan = plans.for_invoice(invoice_id, on=on)
     if plan is None:
         return None
     invoice = InvoiceRepository(connection, clock).get(invoice_id)
+    from dataclasses import replace
+
+    from sliphaven.store.money_days import movements
+
+    rows = movements(
+        connection, "SELECT * FROM balances WHERE id=?", through=on, params=(invoice_id,)
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    invoice = replace(
+        invoice,
+        total=Money(row["total_cents"]),
+        paid=Money(row["paid_cents"]),
+        credited=Money(row["credited_cents"]),
+        written_off=Money(row["written_off_cents"]),
+    )
     return PlanView(
         plan=plan,
         invoice=invoice,

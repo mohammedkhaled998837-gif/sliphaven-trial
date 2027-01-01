@@ -50,6 +50,7 @@ def refund_invoice(
     reason: str,
     on: date,
     actor: str,
+    payment_id: str | None = None,
 ) -> Refunded:
     """Hand money back against an invoice that has taken it."""
     clean = reason.strip()
@@ -63,8 +64,23 @@ def refund_invoice(
         invoices = InvoiceRepository(connection, clock)
         refunds = RefundRepository(connection, clock)
         invoice = invoices.get(invoice_id)
+        if payment_id:
+            from sliphaven.domain.receipts import build_receipt
+
+            receipt = build_receipt(connection, clock, payment_id)
+            if receipt.invoice.id != invoice.id or amount > receipt.available:
+                raise RuleViolation(
+                    f"check payment receipt --payment {payment_id} for the available excess",
+                    invoice=invoice.number,
+                    available_cents=receipt.available.cents,
+                )
         already = refunds.total_for_invoice(invoice.id)
-        if already + amount > invoice.paid:
+        cash = connection.execute(
+            "SELECT coalesce(sum(amount_cents),0) FROM payments WHERE invoice_id=? "
+            "AND reversed_on IS NULL",
+            (invoice.id,),
+        ).fetchone()[0]
+        if amount > invoice.paid or already.cents + amount.cents > cash:
             raise RuleViolation(
                 "that invoice has not taken that much",
                 invoice=invoice.number,
@@ -80,5 +96,9 @@ def refund_invoice(
             refunded_on=on,
             actor=actor,
         )
+        if payment_id:
+            connection.execute(
+                "UPDATE refunds SET payment_id=? WHERE id=?", (payment_id, refund.id)
+            )
         updated = invoices.get(invoice.id)
     return Refunded(refund=refund, invoice=updated)

@@ -134,6 +134,12 @@ def close(context: AppContext, contract_id: str, on: date, dry_run: bool) -> Non
     money back and should see the arithmetic it is signing off. ``--dry-run`` runs the same
     checks and reports the same figures without writing anything.
     """
+    if not dry_run and on > context.clock.today():
+        from sliphaven.errors import ValidationError
+
+        raise ValidationError(
+            "a contract cannot be settled after today. Use contract close with --dry-run"
+        )
     closed = close_contract(
         context.connection,
         context.clock,

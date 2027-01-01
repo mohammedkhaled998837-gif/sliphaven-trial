@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from sliphaven.domain.reports.series import labelled_months
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -47,26 +48,26 @@ def build_water_report(connection: sqlite3.Connection, period: DateRange) -> Wat
     """Metered and billed water for one period, per berth."""
     metered = connection.execute(
         "SELECT b.code AS berth, sum(w.litres) AS litres "
-        "FROM water_readings w JOIN berths b ON b.id = w.berth_id "
+        "FROM water_usage w JOIN berths b ON b.id = w.berth_id "
         "WHERE w.read_on >= ? AND w.read_on < ? "
         "GROUP BY b.code ORDER BY litres DESC, b.code",
         (period.start.isoformat(), period.end.isoformat()),
     ).fetchall()
-    billed = connection.execute(
+    billed = movements(
+        connection,
         "SELECT coalesce(sum(l.quantity_milli), 0) AS litres, "
-        "coalesce(sum(l.amount_cents), 0) AS amount "
-        "FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id "
-        "WHERE i.status = 'issued' AND l.kind = 'water' "
-        "AND i.period_start >= ? AND i.period_start < ?",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchone()
+        "coalesce(sum((l.amount_cents-l.credited)), 0) AS amount "
+        "FROM movements l "
+        "WHERE l.kind = 'water' ",
+        period,
+    )[0]
     by_berth = tuple(
         BerthWater(berth_code=text(row, "berth"), litres=integer(row, "litres")) for row in metered
     )
     return WaterReport(
         period=period,
         metered_litres=sum(entry.litres for entry in by_berth),
-        billed_litres=(integer(billed, "litres") // 1000) if billed is not None else 0,
+        billed_litres=(integer(billed, "litres")) if billed is not None else 0,
         revenue=Money(integer(billed, "amount") if billed is not None else 0),
         by_berth=by_berth,
     )

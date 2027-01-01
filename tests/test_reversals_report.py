@@ -98,8 +98,11 @@ def test_takings_keep_a_reversed_payment_on_the_day_it_arrived(cli_yard: dict[st
     taken = _reversed(cli_yard, "cheque", "2026-06-02", "the cheque bounced")
     payload = invoke_json(["report", "takings", "--month", "2026-05"], db=cli_yard["db"])[1]
     assert payload["total_cents"] == taken["amount_cents"]
-    assert payload["reversed_cents"] == taken["amount_cents"]
-    assert payload["net_cents"] == 0
+    assert payload["reversed_cents"] == 0
+    assert payload["net_cents"] == taken["amount_cents"]
+    june = invoke_json(["report", "takings", "--month", "2026-06"], db=cli_yard)[1]
+    assert june["reversed_cents"] == taken["amount_cents"]
+    assert june["net_cents"] == -taken["amount_cents"]
 
 
 def test_an_owner_who_keeps_bouncing_cheques_is_on_the_list(cli_yard: dict[str, object]) -> None:

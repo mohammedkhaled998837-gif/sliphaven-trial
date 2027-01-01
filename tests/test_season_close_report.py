@@ -33,7 +33,8 @@ def test_a_contract_closing_with_money_open_names_the_blockers(cli_yard: dict[st
     assert payload["count"] == 1
     row = payload["contracts"][0]
     assert row["ready"] is False
-    assert "balance outstanding" in row["blockers"]
+    assert "balance outstanding" not in row["blockers"]
+    assert payload["owed_cents"] == 0
     assert "deposit still held" in row["blockers"]
     assert "no insurance on file" in row["blockers"]
 
@@ -64,9 +65,10 @@ def test_a_settled_contract_with_no_deposit_is_ready(cli_yard: dict[str, object]
     db = cli_yard["db"]
     _ending(cli_yard, deposit="0")
     number = str(invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"])  # type: ignore[arg-type]
-    owed = invoke_json(["report", "season-close", "--on", "2026-06-01", "--days", "200"], db=db)[1][
+    owed = invoke_json(["report", "season-close", "--on", "2026-10-19", "--days", "200"], db=db)[1][
         "owed_cents"
     ]  # type: ignore[arg-type]
+    assert owed == 124000
     ok(
         [
             "payment",

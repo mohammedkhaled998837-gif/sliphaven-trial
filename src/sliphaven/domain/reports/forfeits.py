@@ -14,6 +14,7 @@ from datetime import date
 
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, opt_text, text
 from sliphaven.store.repositories.deposits import KIND_FORFEITED
 
@@ -54,20 +55,21 @@ class ForfeitReport:
 
 def build_forfeits(connection: sqlite3.Connection, period: DateRange) -> ForfeitReport:
     """Read the deposits kept inside a window, newest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
         SELECT d.contract_id, o.name AS owner_name, b.code AS berth_code,
                d.amount_cents, d.reason, d.moved_on
-          FROM deposits d
+          FROM deposit_moves d
           JOIN contracts c ON c.id = d.contract_id
-          JOIN owners o ON o.id = c.owner_id
+          JOIN owners o ON o.id = d.owner_id
           JOIN berths b ON b.id = c.berth_id
          WHERE d.kind = ?
-           AND d.moved_on BETWEEN ? AND ?
          ORDER BY d.moved_on DESC, o.name
         """,
-        (KIND_FORFEITED, period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+        params=(KIND_FORFEITED,),
+    )
     return ForfeitReport(
         period=period,
         rows=tuple(

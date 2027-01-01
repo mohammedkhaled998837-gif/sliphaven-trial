@@ -35,9 +35,15 @@ def water(context: AppContext, month: str | None, start: date | None, end: date 
             + (f" at {rate} cents a cubic metre" if rate is not None else "")
         ),
     )
+    from sliphaven.domain.dials import vacant_usage
+
+    vacant = vacant_usage(context.connection, "water", period.start, period.end)
+    if vacant:
+        body += f"\nUnoccupied usage {vacant / 1:g} litres, billed to nobody"
     context.emit(
         {
             "period": str(period),
+            "vacant_litres": vacant,
             "metered_litres": report_of_water.metered_litres,
             "billed_litres": report_of_water.billed_litres,
             "included_litres": report_of_water.included_litres,

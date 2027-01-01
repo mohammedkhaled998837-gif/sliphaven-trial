@@ -7,7 +7,8 @@ from datetime import date
 import click
 
 from sliphaven.cli.cmd_invoice import invoice_payload
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam
+from sliphaven.cli.kit import AppContext, MoneyParam
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.invoicing.charges import reverse_charge
 from sliphaven.money import Money
 from sliphaven.store.repositories import resolve
@@ -18,7 +19,7 @@ from sliphaven.store.repositories.credit_notes import CreditNoteRepository
 @click.option("--invoice", "invoice_id", required=True, help="Invoice id or number.")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--reason", required=True)
-@click.option("--on", "issued_on", required=True, type=DateParam())
+@click.option("--on", "issued_on", required=True, type=EventDay())
 @click.pass_obj
 def credit(
     context: AppContext,
@@ -52,7 +53,7 @@ def credit(
 @click.option("--invoice", "invoice_id", required=True, help="Invoice id or number.")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--reason", required=True, help="Why the charge is coming back off.")
-@click.option("--on", "issued_on", required=True, type=DateParam())
+@click.option("--on", "issued_on", required=True, type=EventDay())
 @click.pass_obj
 def charge_reverse(
     context: AppContext, invoice_id: str, amount: Money, reason: str, issued_on: date

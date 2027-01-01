@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from sliphaven.clock import Clock
 from sliphaven.errors import ValidationError
@@ -26,6 +26,22 @@ class DepositMovement:
     contract_id: str
     kind: str
     amount: Money
+
+
+def owner_deposits(connection: sqlite3.Connection, owner_id: str) -> list[DepositMovement]:
+    """Attribute the deposit to the holder on its own business day."""
+    return [
+        DepositMovement(
+            on=date.fromisoformat(row["moved_on"]),
+            contract_id=row["contract_id"],
+            kind=row["kind"],
+            amount=Money(row["amount_cents"]),
+        )
+        for row in connection.execute(
+            "SELECT * FROM owner_deposits WHERE owner_id=? ORDER BY moved_on,created_at,id",
+            (owner_id,),
+        )
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,25 +117,9 @@ class Statement:
         return balances
 
 
-def build_statement(
-    owner_id: str,
-    invoices: list[Invoice],
-    payments: list[Payment],
-    *,
-    start: date,
-    end: date,
-    deposits: list[DepositMovement] | None = None,
-    fees: list[StatementFee] | None = None,
-) -> Statement:
-    """Assemble one owner's statement for a window, oldest first.
-
-    The window is dated by transaction date: an invoice belongs to the day it was
-    issued and a payment to the day it was received, not to the period they cover.
-    A statement for May therefore shows the invoice raised in May, whenever it was
-    raised for.
-    """
-    if end < start:
-        raise ValidationError("a statement window ends before it starts")
+def _document_entries(
+    invoices: list[Invoice], payments: list[Payment], start: date, end: date
+) -> list[StatementEntry]:
     by_invoice = {invoice.id: invoice for invoice in invoices}
     entries: list[StatementEntry] = []
     for invoice in invoices:
@@ -148,10 +148,48 @@ def build_statement(
                 kind="payment",
             )
         )
+    return entries
+
+
+def build_statement(
+    owner_id: str,
+    invoices: list[Invoice],
+    payments: list[Payment],
+    *,
+    start: date,
+    end: date,
+    deposits: list[DepositMovement] | None = None,
+    fees: list[StatementFee] | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> Statement:
+    """Assemble one owner's statement for a window, oldest first.
+
+    The window is dated by transaction date: an invoice belongs to the day it was
+    issued and a payment to the day it was received, not to the period they cover.
+    A statement for May therefore shows the invoice raised in May, whenever it was
+    raised for.
+    """
+    if end < start:
+        raise ValidationError("a statement window ends before it starts")
+    if connection is not None:
+        entries = [
+            StatementEntry(
+                on=item.on,
+                reference=item.reference,
+                description=item.description,
+                charge=item.charge,
+                payment=item.settled + item.written,
+                kind="invoice" if item.charge.cents else "payment",
+            )
+            for item in _posted_entries(connection, invoices, end)
+            if start <= item.on < end
+        ]
+    else:
+        entries = _document_entries(invoices, payments, start, end)
     for movement in deposits or []:
         if not (start <= movement.on < end):
             continue
-        received = movement.kind == "received"
+        received = movement.kind in ("received", "restored")
         entries.append(
             StatementEntry(
                 on=movement.on,
@@ -198,10 +236,11 @@ class AccountEntry:
     charge: Money
     settled: Money
     held: Money = field(default_factory=Money.zero)
+    written: Money = field(default_factory=Money.zero)
 
     @property
     def balance_delta(self) -> Money:
-        return self.charge - self.settled
+        return self.charge - self.settled - self.written
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,7 +277,7 @@ class AccountStatement:
         return Money.sum(entry.held for entry in self.entries)
 
     def running_balances(self) -> list[Money]:
-        total = Money.zero()
+        total = self.opening
         balances: list[Money] = []
         for entry in self.entries:
             total = total + entry.balance_delta
@@ -365,6 +404,61 @@ def _deposit_entries(deposits: list[DepositMovement], start: date, end: date) ->
     ]
 
 
+def _posted_entries(
+    connection: sqlite3.Connection, invoices: list[Invoice], end: date
+) -> list[AccountEntry]:
+    """One entry per document or adjustment, including reversals of old documents."""
+    import json
+
+    from sliphaven.store.money_days import movements
+
+    rows = movements(
+        connection,
+        """
+       SELECT m.day,m.number,m.event,m.description,n.number AS credit_number,
+              i.period_start,i.period_end,r.method,
+              sum(m.amount_cents) AS charge,sum(m.paid+m.credited) AS settled,
+              sum(m.written) AS written
+       FROM movements m LEFT JOIN credit_notes n ON n.id=m.id AND m.event='credit'
+       JOIN invoices i ON i.id=m.invoice_id
+       LEFT JOIN refunds r ON r.id=m.id AND m.event='refund'
+       WHERE m.invoice_id IN (SELECT value FROM json_each(?))
+       GROUP BY m.invoice_id,m.day,m.event,
+                CASE WHEN m.event IN ('bill','void') THEN '' ELSE m.id END
+       ORDER BY m.day,m.number,m.event,m.id
+       """,
+        through=end,
+        params=(json.dumps([i.id for i in invoices]),),
+    )
+    entries = []
+    for row in rows:
+        event = row["event"]
+        description = {
+            "bill": f"invoice for {row['period_start']}..{row['period_end']}",
+            "void": "Invoice voided",
+            "payment": "paid by",
+            "credit": "credit note",
+            "refund": f"refunded by {row['method']}:",
+            "write_off": "written off",
+            "recovery": "write-off reversed",
+        }.get(event, event)
+        if event == "meter":
+            description = row["description"]
+        elif event not in ("bill", "void"):
+            description += f" {row['description']}"
+        entries.append(
+            AccountEntry(
+                on=date.fromisoformat(row["day"]),
+                reference=row["credit_number"] or row["number"],
+                description=description,
+                charge=Money(-row["settled"] if event == "refund" else row["charge"]),
+                settled=Money.zero() if event == "refund" else Money(row["settled"]),
+                written=Money(row["written"]),
+            )
+        )
+    return entries
+
+
 def build_account_statement(
     *,
     owner_id: str,
@@ -378,6 +472,7 @@ def build_account_statement(
     deposits: list[DepositMovement] | None = None,
     fees: list[AccountFee] | None = None,
     notes: list[AccountNote] | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> AccountStatement:
     """Assemble one owner's account for a closed window of days.
 
@@ -389,23 +484,35 @@ def build_account_statement(
     if end < start:
         raise ValidationError("an account window ends before it starts")
     by_invoice = {invoice.id: invoice for invoice in invoices}
-    entries = [
-        *_charge_entries(invoices, start, end),
-        *_payment_entries(payments, by_invoice, start, end),
-        *_refund_entries(refunds, by_invoice, start, end),
-        *_credit_entries(credits, by_invoice, start, end),
-        *_fee_entries(fees or [], start, end),
-        *_note_entries(notes or [], start, end),
-        *_deposit_entries(deposits or [], start, end),
-    ]
+    if connection is not None:
+        posted = _posted_entries(connection, invoices, end)
+        opening = Money.sum(item.balance_delta for item in posted if item.on < start)
+        entries = [item for item in posted if item.on >= start]
+        written_off = Money.sum(item.written for item in entries)
+    else:
+        opening = _balance_before(invoices, payments, refunds, credits, start)
+        written_off = Money.sum(invoice.written_off for invoice in invoices)
+        entries = [
+            *_charge_entries(invoices, start, end),
+            *_payment_entries(payments, by_invoice, start, end),
+            *_refund_entries(refunds, by_invoice, start, end),
+            *_credit_entries(credits, by_invoice, start, end),
+        ]
+    entries.extend(
+        [
+            *_fee_entries(fees or [], start, end),
+            *_note_entries(notes or [], start, end),
+            *_deposit_entries(deposits or [], start, end),
+        ]
+    )
     entries.sort(key=lambda entry: (entry.on, entry.reference))
     return AccountStatement(
         owner_id=owner_id,
         owner_name=owner_name,
         period=(start, end),
         entries=tuple(entries),
-        written_off=Money.sum(invoice.written_off for invoice in invoices),
-        opening=_balance_before(invoices, payments, refunds, credits, start),
+        written_off=written_off,
+        opening=opening,
     )
 
 
@@ -463,9 +570,7 @@ def owner_balances(
     in, what moved, and what they owe going out. It reads the same records ``report
     account`` prints, so the two cannot disagree about one owner.
     """
-    from sliphaven.store.repositories.contracts import ContractRepository
     from sliphaven.store.repositories.credit_notes import CreditNoteRepository
-    from sliphaven.store.repositories.deposits import DepositRepository
     from sliphaven.store.repositories.invoices import InvoiceRepository
     from sliphaven.store.repositories.owners import OwnerRepository
     from sliphaven.store.repositories.payments import PaymentRepository
@@ -475,23 +580,11 @@ def owner_balances(
     payments = PaymentRepository(connection, clock)
     refunds = RefundRepository(connection, clock)
     credits = CreditNoteRepository(connection, clock)
-    deposits = DepositRepository(connection, clock)
-    contracts = ContractRepository(connection, clock).list_all()
     balances: list[OwnerBalance] = []
     for owner in OwnerRepository(connection, clock).list_all():
         invoices = invoices_by_owner.list_for_owner(owner.id)
         ids = [invoice.id for invoice in invoices]
-        movements = [
-            DepositMovement(
-                on=movement.moved_on,
-                contract_id=contract.id,
-                kind=movement.kind,
-                amount=movement.amount,
-            )
-            for contract in contracts
-            if contract.owner_id == owner.id
-            for movement in deposits.movements(contract.id)
-        ]
+        movements = owner_deposits(connection, owner.id)
         found = build_account_statement(
             owner_id=owner.id,
             owner_name=owner.name,
@@ -500,7 +593,8 @@ def owner_balances(
             refunds=list(refunds.for_invoices(ids)),
             credits=credits.for_invoices(ids),
             start=period.start,
-            end=period.end,
+            end=period.end - timedelta(days=1),
+            connection=connection,
             deposits=movements,
         )
         balances.append(
@@ -548,25 +642,15 @@ def aged_owner_balances(
     been owed for a season. It ages each invoice from the day it was issued, against the
     money that had actually arrived by the last day of the window.
     """
-    from sliphaven.domain.reports.aging import build_aging, settled_by_invoice
-    from sliphaven.store.repositories.credit_notes import CreditNoteRepository
+    from sliphaven.domain.reports.aging import aged_at
     from sliphaven.store.repositories.invoices import InvoiceRepository
     from sliphaven.store.repositories.owners import OwnerRepository
-    from sliphaven.store.repositories.payments import PaymentRepository
 
     invoices_repository = InvoiceRepository(connection, clock)
-    payments_repository = PaymentRepository(connection, clock)
-    credits_repository = CreditNoteRepository(connection, clock)
     aged: list[AgedOwnerBalance] = []
     for owner in OwnerRepository(connection, clock).list_all():
         invoices = invoices_repository.list_for_owner(owner.id)
-        ids = [invoice.id for invoice in invoices]
-        settled = settled_by_invoice(
-            payments_repository.for_invoices(ids),
-            credits_repository.for_invoices(ids),
-            period.end,
-        )
-        report = build_aging(invoices, period.end, settled=settled)
+        report = aged_at(connection, invoices, period.end - timedelta(days=1))
         aged.append(
             AgedOwnerBalance(owner_id=owner.id, owner_name=owner.name, buckets=dict(report.buckets))
         )
@@ -592,13 +676,18 @@ def contract_account(
     from sliphaven.store.repositories.refunds import RefundRepository
 
     contract = ContractRepository(connection, clock).get(contract_id)
+    transfer = connection.execute(
+        "SELECT seller FROM ownership_changes WHERE contract_id=? AND day>=? ORDER BY seq LIMIT 1",
+        (contract.id, period.end.isoformat()),
+    ).fetchone()
+    holder = transfer["seller"] if transfer else contract.owner_id
     owner_name = next(
         (
             owner.name
             for owner in OwnerRepository(connection, clock).list_all()
-            if owner.id == contract.owner_id
+            if owner.id == holder
         ),
-        contract.owner_id,
+        holder,
     )
     invoices = InvoiceRepository(connection, clock).list_for_subject("contract", contract.id)
     ids = [invoice.id for invoice in invoices]
@@ -612,14 +701,15 @@ def contract_account(
         for movement in DepositRepository(connection, clock).movements(contract.id)
     ]
     return build_account_statement(
-        owner_id=contract.owner_id,
+        owner_id=holder,
         owner_name=owner_name,
         invoices=invoices,
         payments=PaymentRepository(connection, clock).for_invoices(ids),
         refunds=list(RefundRepository(connection, clock).for_invoices(ids)),
         credits=CreditNoteRepository(connection, clock).for_invoices(ids),
         start=period.start,
-        end=period.end,
+        end=period.end - timedelta(days=1),
+        connection=connection,
         deposits=movements,
     )
 
@@ -645,25 +735,15 @@ def aged_dock_balances(
     A marina repairs by dock and prices by dock, so the debt has to be readable that way: one
     pontoon with a season of arrears is a conversation about that pontoon, not about the marina.
     """
-    from sliphaven.domain.reports.aging import build_aging, settled_by_invoice
-    from sliphaven.store.repositories.credit_notes import CreditNoteRepository
+    from sliphaven.domain.reports.aging import aged_at
     from sliphaven.store.repositories.docks import DockRepository
     from sliphaven.store.repositories.invoices import InvoiceRepository
-    from sliphaven.store.repositories.payments import PaymentRepository
 
     invoices_repository = InvoiceRepository(connection, clock)
-    payments_repository = PaymentRepository(connection, clock)
-    credits_repository = CreditNoteRepository(connection, clock)
     aged: list[AgedDockBalance] = []
     for dock in DockRepository(connection, clock).list_all():
         invoices = invoices_repository.list_for_dock(dock.id)
-        ids = [invoice.id for invoice in invoices]
-        settled = settled_by_invoice(
-            payments_repository.for_invoices(ids),
-            credits_repository.for_invoices(ids),
-            period.end,
-        )
-        report = build_aging(invoices, period.end, settled=settled)
+        report = aged_at(connection, invoices, period.end - timedelta(days=1))
         aged.append(
             AgedDockBalance(dock_id=dock.id, dock_name=dock.name, buckets=dict(report.buckets))
         )

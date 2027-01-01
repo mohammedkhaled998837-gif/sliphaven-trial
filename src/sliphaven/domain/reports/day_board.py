@@ -80,10 +80,11 @@ def _papers_running_out(
         "SELECT v.name AS vessel, d.kind AS kind, d.expires_on AS expires_on "
         "FROM vessel_documents d JOIN vessels v ON v.id = d.vessel_id "
         "WHERE d.expires_on <= ? "
-        "  AND (v.id IN (SELECT vessel_id FROM stays WHERE status = 'checked_in') "
-        "    OR v.id IN (SELECT vessel_id FROM contracts WHERE status = 'active')) "
-        "ORDER BY d.expires_on",
-        (horizon,),
+        "  AND (v.id IN (SELECT vessel_id FROM occupied_stays WHERE status<>'planned' "
+        "          AND arrival_date<=? AND service_end>?) "
+        "    OR v.id IN (SELECT vessel_id FROM billable_contracts WHERE start_date<=? "
+        "          AND service_end>?)) ORDER BY d.expires_on",
+        (horizon,) + (day.isoformat(),) * 4,
     ).fetchall()
     return tuple(
         (str(row["vessel"]), str(row["kind"]), date.fromisoformat(str(row["expires_on"])))

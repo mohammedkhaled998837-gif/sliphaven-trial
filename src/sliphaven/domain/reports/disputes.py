@@ -14,6 +14,7 @@ from datetime import date
 from sliphaven.domain.reports.series import month_windows
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, opt_text, text
 
 
@@ -59,25 +60,26 @@ def build_dispute_report(connection: sqlite3.Connection, period: DateRange) -> D
     The window catches an invoice if it was queried inside it or was still under dispute when
     it opened, which is what the office needs: what is waiting, not what was filed.
     """
-    rows = connection.execute(
+    # A single-day enquiry is also accepted by the dispute desk.
+    end = period.end if period.end != period.start else date.fromordinal(period.end.toordinal() + 1)
+    rows = movements(
+        connection,
         """
         SELECT i.id AS invoice_id, i.number AS invoice_number, i.disputed_on,
-               i.dispute_reason, i.dispute_lifted_on,
-               i.total_cents - i.paid_cents - i.credited_cents - i.written_off_cents AS outstanding,
+               i.dispute_reason,
+               CASE WHEN i.dispute_lifted_on<? THEN i.dispute_lifted_on END dispute_lifted_on,
+               coalesce(b.outstanding,0) AS outstanding,
                o.name AS owner_name
-          FROM invoices i
-          JOIN owners o ON o.id = coalesce(
-                 (SELECT c.owner_id FROM contracts c
-                   WHERE i.subject_kind = 'contract' AND c.id = i.subject_id),
-                 (SELECT s.owner_id FROM stays s
-                   WHERE i.subject_kind = 'stay' AND s.id = i.subject_id))
+          FROM invoices i LEFT JOIN balances b ON b.id=i.id
+          JOIN owners o ON o.id = json_extract(i.terms,'$.owner')
          WHERE i.disputed_on IS NOT NULL
-           AND i.disputed_on <= ?
+           AND i.disputed_on < ?
            AND (i.dispute_lifted_on IS NULL OR i.dispute_lifted_on >= ?)
          ORDER BY i.disputed_on, i.number
         """,
-        (period.end.isoformat(), period.start.isoformat()),
-    ).fetchall()
+        through=date.fromordinal(end.toordinal() - 1),
+        params=(end.isoformat(), end.isoformat(), period.start.isoformat()),
+    )
     return DisputeReport(
         period=period,
         rows=tuple(
@@ -131,11 +133,11 @@ def dispute_series(
     series: list[tuple[str, int, int, Money]] = []
     for period in wanted:
         found = build_dispute_report(connection, period)
-        raised = sum(1 for row in found.rows if period.start <= row.raised_on <= period.end)
+        raised = sum(1 for row in found.rows if period.start <= row.raised_on < period.end)
         answered = sum(
             1
             for row in found.rows
-            if row.lifted_on is not None and period.start <= row.lifted_on <= period.end
+            if row.lifted_on is not None and period.start <= row.lifted_on < period.end
         )
         series.append((period.start.strftime("%Y-%m"), raised, answered, found.money_waiting))
     return series

@@ -13,6 +13,7 @@ from datetime import date
 from sliphaven.clock import SystemClock
 from sliphaven.domain.instalments import plan_for
 from sliphaven.money import Money
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 from sliphaven.store.repositories.plans import PlanRepository
 
@@ -43,12 +44,12 @@ def _kept_plan_totals(connection: sqlite3.Connection, *, as_of: date | None) -> 
     plans = PlanRepository(connection, SystemClock()).list_all()
     for plan in plans:
         view = plan_for(connection, SystemClock(), plan.invoice_id, on=day)
-        if view is None or not view.on_track:
+        if view is None or view.plan.id != plan.id or not view.on_track:
             continue
         owner = connection.execute(
             "SELECT o.id AS owner_id FROM invoices i"
             " JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id"
-            " JOIN owners o ON o.id = c.owner_id WHERE i.id = ?"
+            " JOIN owners o ON o.id = json_extract(i.terms,'$.owner') WHERE i.id = ?"
             " UNION ALL "
             "SELECT o.id AS owner_id FROM invoices i"
             " JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id"
@@ -71,33 +72,16 @@ def arrears_by_owner(
     write-offs recorded up to it count. Without it the answer is the balance as
     it stands now.
     """
-    day = (as_of or date.max).isoformat()
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT o.id AS owner_id, o.name AS owner_name,
-               count(DISTINCT i.id) AS invoice_count,
-               sum(i.total_cents - coalesce(p.settled, 0) - coalesce(c.settled, 0)
-                   - coalesce(w.settled, 0)) AS outstanding
-          FROM invoices i
-          JOIN owners o ON o.id = coalesce(
-                 (SELECT owner_id FROM contracts
-                   WHERE i.subject_kind = 'contract' AND id = i.subject_id),
-                 (SELECT owner_id FROM stays
-                   WHERE i.subject_kind = 'stay' AND id = i.subject_id))
-          LEFT JOIN (SELECT invoice_id, sum(amount_cents) AS settled FROM payments
-                      WHERE received_on <= ? GROUP BY invoice_id) p ON p.invoice_id = i.id
-          LEFT JOIN (SELECT invoice_id, sum(amount_cents) AS settled FROM credit_notes
-                      WHERE issued_on <= ? GROUP BY invoice_id) c ON c.invoice_id = i.id
-          LEFT JOIN (SELECT invoice_id, sum(amount_cents) AS settled FROM write_offs
-                      WHERE written_on <= ? GROUP BY invoice_id) w ON w.invoice_id = i.id
-         WHERE i.status = 'issued'
-         GROUP BY o.id, o.name
-        HAVING sum(i.total_cents - coalesce(p.settled, 0) - coalesce(c.settled, 0)
-                   - coalesce(w.settled, 0)) > 0
-         ORDER BY outstanding DESC, owner_name
+        SELECT o.id owner_id, o.name owner_name, count(*) invoice_count,
+               sum(outstanding) outstanding
+        FROM balances i JOIN owners o ON o.id=i.owner_id
+        WHERE outstanding>0 GROUP BY o.id ORDER BY outstanding DESC,owner_name
         """,
-        (day, day, day),
-    ).fetchall()
+        through=as_of,
+    )
     kept = _kept_plan_totals(connection, as_of=as_of)
     merged: dict[str, ArrearsRow] = {}
     for row in rows:

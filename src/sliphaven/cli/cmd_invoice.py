@@ -36,6 +36,8 @@ def register(root: click.Group) -> None:
 def run(context: AppContext, month: str, dry_run: bool) -> None:
     """Bill every active contract for a calendar month."""
     period = parse_month(month)
+    if not dry_run and period.start > context.clock.today():
+        raise click.UsageError("a billing month cannot start after today; use --dry-run to quote")
     result = bill_contracts(
         context.connection,
         context.clock,
@@ -99,12 +101,19 @@ def run(context: AppContext, month: str, dry_run: bool) -> None:
 @click.pass_obj
 def list_invoices(context: AppContext, status: str | None, month: str | None) -> None:
     """List invoices."""
-    records = InvoiceRepository(context.connection, context.clock).list_all(
-        status=InvoiceStatus.parse(status) if status else None,
-        period=parse_month(month) if month else None,
+    repository = InvoiceRepository(context.connection, context.clock)
+    state = InvoiceStatus.parse(status) if status else None
+    period = parse_month(month) if month else None
+    records = (
+        repository.register(period, status=state) if period else repository.list_all(status=state)
     )
     fees = LateFeeRepository(context.connection, context.clock)
-    charged = {record.id: fees.for_invoice(record.id) for record in records}
+    charged = {
+        record.id: [
+            f for f in fees.for_invoice(record.id) if not period or f.charged_on < period.end
+        ]
+        for record in records
+    }
     body = table(
         ["number", "subject", "period", "status", "total", "paid", "outstanding", "fees"],
         [
@@ -211,10 +220,11 @@ def show(context: AppContext, invoice_id: str) -> None:
 @click.pass_obj
 def issue(context: AppContext, invoice_id: str) -> None:
     """Issue a draft invoice."""
-    repository = InvoiceRepository(context.connection, context.clock)
+    from sliphaven.domain.invoicing.reissue import issue_draft
+
     record = resolve.invoice(context.connection, context.clock, invoice_id)
     require_transition(record.status, InvoiceStatus.ISSUED, INVOICE_TRANSITIONS, subject="invoice")
-    updated = repository.issue(record.id, actor=context.require_actor())
+    updated = issue_draft(context.connection, context.clock, record, context.require_actor())
     context.emit(invoice_payload(updated), f"{updated.number} issued")
 
 

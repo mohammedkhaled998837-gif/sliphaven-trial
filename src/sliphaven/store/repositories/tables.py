@@ -382,6 +382,7 @@ TABLE_COLUMNS: dict[str, frozenset[str]] = {
     "work_steps": frozenset({"id", "work_order_id", "ordinal", "body", "done_on", "created_at"}),
     "write_offs": frozenset(
         {
+            "origin_id",
             "id",
             "invoice_id",
             "amount_cents",
@@ -411,6 +412,9 @@ TABLE_COLUMNS: dict[str, frozenset[str]] = {
     ),
     "credit_notes": frozenset(
         {
+            "revenue_kind",
+            "charge_reversal",
+            "quantity_milli",
             "id",
             "invoice_id",
             "number",
@@ -429,6 +433,8 @@ TABLE_COLUMNS: dict[str, frozenset[str]] = {
             "description",
             "quantity_milli",
             "unit_amount_cents",
+            "posted_on",
+            "source",
             "amount_cents",
         }
     ),

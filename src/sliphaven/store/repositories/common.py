@@ -373,10 +373,35 @@ def require_reading_on_agreement(
         subject = {"contract": contract_id}
     else:  # the caller already refused this, so it is a programming mistake
         raise ValidationError("a reading needs an agreement to belong to")
+    if (
+        contract_id
+        and not connection.execute(
+            "SELECT 1 FROM billable_contracts WHERE id=? AND start_date<=? AND service_end>?",
+            (contract_id, read_on.isoformat(), read_on.isoformat()),
+        ).fetchone()
+    ):
+        raise ValidationError(
+            "a reading has to fall inside the agreement's own period",
+            read_on=read_on.isoformat(),
+            agreement_period=str(period),
+            **subject,
+        )
     if not (period.start <= read_on < period.end):
         raise ValidationError(
             "a reading has to fall inside the agreement's own period",
             read_on=read_on.isoformat(),
             agreement_period=str(period),
             **subject,
+        )
+
+    invoice = connection.execute(
+        "SELECT number FROM invoices WHERE subject_id=? AND status='issued' "
+        "AND period_start<=? AND period_end>?",
+        (contract_id or stay_id, read_on.isoformat(), read_on.isoformat()),
+    ).fetchone()
+    if invoice:
+        raise ValidationError(
+            f"already billed on {invoice[0]}. Use meter correct or water correct with --rebill "
+            f"for an existing reading, or invoice charge --invoice {invoice[0]} "
+            "--kind power|water --description TEXT --amount MONEY for missing usage."
         )

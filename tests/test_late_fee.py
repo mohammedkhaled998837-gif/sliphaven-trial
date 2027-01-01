@@ -134,7 +134,9 @@ def test_a_dry_run_charges_nothing(yard) -> None:
     assert LedgerRepository(connection, clock).balance(Account.LATE_FEE_REVENUE).is_zero
 
 
-def test_the_command_charges_a_fee_and_refuses_a_second_one(cli_yard: dict[str, object]) -> None:
+def test_the_command_charges_a_fee_and_refuses_a_second_one(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
@@ -143,6 +145,7 @@ def test_the_command_charges_a_fee_and_refuses_a_second_one(cli_yard: dict[str, 
     # The yard is billed on the day the command runs, so the late date is worked
     # out from the issue date rather than written into the test.
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     payload = invoke_json(
         flags("invoice late-fee", reference, on=late.isoformat(), rate_bps=1200, grace_days=10),
         db=db,
@@ -185,7 +188,7 @@ def test_voiding_the_invoice_takes_the_fee_back_off_the_books(yard) -> None:
 
 
 def test_the_invoice_screen_names_the_fee_and_how_it_was_worked_out(
-    cli_yard: dict[str, object],
+    cli_yard: dict[str, object], desk_day
 ) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
@@ -193,6 +196,7 @@ def test_the_invoice_screen_names_the_fee_and_how_it_was_worked_out(
     reference = str(invoice["number"])
     shown = invoke_json(["invoice", "show", reference], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     ok(
         flags("invoice late-fee", reference, on=late.isoformat(), rate_bps=1200, grace_days=10),
         db=db,
@@ -242,12 +246,13 @@ def test_a_dry_sweep_charges_nothing(yard) -> None:
     assert InvoiceRepository(connection, clock).get(invoice_id).total == Money.parse("1240.00")
 
 
-def test_the_sweep_answers_through_the_parser(cli_yard: dict[str, object]) -> None:
+def test_the_sweep_answers_through_the_parser(cli_yard: dict[str, object], desk_day) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
     shown = invoke_json(["invoice", "show", str(invoice["number"])], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     payload = invoke_json(
         flags(
             "invoice late-fee", all_overdue=True, on=late.isoformat(), rate_bps=1200, grace_days=10
@@ -266,7 +271,9 @@ def test_the_sweep_answers_through_the_parser(cli_yard: dict[str, object]) -> No
     assert second["already_charged"] == [invoice["number"]]
 
 
-def test_the_owner_screen_carries_the_fees_charged_to_them(cli_yard: dict[str, object]) -> None:
+def test_the_owner_screen_carries_the_fees_charged_to_them(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     owner = str(cli_yard["owner"])
@@ -275,6 +282,7 @@ def test_the_owner_screen_carries_the_fees_charged_to_them(cli_yard: dict[str, o
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
     shown = invoke_json(["invoice", "show", str(invoice["number"])], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     ok(
         flags(
             "invoice late-fee",
@@ -303,7 +311,9 @@ def test_a_rate_above_one_hundred_percent_a_year_is_refused(yard) -> None:
     )
 
 
-def test_a_cancelled_stay_earns_no_late_fee_on_its_invoice(cli_yard: dict[str, object]) -> None:
+def test_a_cancelled_stay_earns_no_late_fee_on_its_invoice(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     """The invoice of a cancelled stay is still an invoice; a fee on it is refused
     while it is void, and the sweep leaves it alone."""
     db = cli_yard["db"]
@@ -313,6 +323,7 @@ def test_a_cancelled_stay_earns_no_late_fee_on_its_invoice(cli_yard: dict[str, o
     ok(["invoice", "void", reference, "--reason", "Raised on the wrong berth"], db=db)
     shown = invoke_json(["invoice", "show", reference], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     status, _, errors = invoke_streams(
         flags("invoice late-fee", reference, on=late.isoformat(), rate_bps=1200, grace_days=10),
         db=db,
@@ -329,7 +340,9 @@ def test_a_cancelled_stay_earns_no_late_fee_on_its_invoice(cli_yard: dict[str, o
     assert swept["charged"] == []
 
 
-def test_the_invoice_list_says_which_invoices_carry_a_fee(cli_yard: dict[str, object]) -> None:
+def test_the_invoice_list_says_which_invoices_carry_a_fee(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     """A list the office scans: the fees have to be a column, not a surprise."""
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
@@ -337,6 +350,7 @@ def test_the_invoice_list_says_which_invoices_carry_a_fee(cli_yard: dict[str, ob
     assert invoice["late_fee_cents"] == 0
     shown = invoke_json(["invoice", "show", str(invoice["number"])], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     ok(
         flags(
             "invoice late-fee",
@@ -505,12 +519,15 @@ def test_a_sweep_names_what_has_nothing_further_due(yard) -> None:
 
 
 def test_the_sweep_says_which_of_the_two_reasons_it_left_an_invoice(
-    cli_yard: dict[str, object],
+    cli_yard: dict[str, object], desk_day
 ) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     reference = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"]
-    late = (date.today() + timedelta(days=30)).isoformat()
+    issued = invoke_json(["invoice", "show", reference], db=cli_yard)[1]["issued_on"]
+    late_day = date.fromisoformat(issued) + timedelta(days=30)
+    desk_day(late_day)
+    late = late_day.isoformat()
     first = invoke_json(
         [
             "invoice",
@@ -658,10 +675,11 @@ def test_the_sweep_names_what_is_past_the_line(yard) -> None:
     assert batch.too_old == (InvoiceRepository(connection, clock).get(invoice_id).number,)
 
 
-def test_the_command_refuses_past_the_line(cli_yard: dict[str, object]) -> None:
+def test_the_command_refuses_past_the_line(cli_yard: dict[str, object], desk_day) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     reference = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"]
+    desk_day(date(2027, 6, 1))
     status, _, errors = invoke_streams(
         [
             "invoice",

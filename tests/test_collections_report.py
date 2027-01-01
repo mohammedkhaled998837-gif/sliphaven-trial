@@ -65,16 +65,19 @@ def test_a_months_billing_is_what_its_lines_say(yard) -> None:
     assert found.balances
 
 
-def test_a_payment_is_counted_against_the_month_it_settles(yard) -> None:
+def test_a_payment_counts_in_the_month_received(yard) -> None:
     connection, clock, _ids = yard
     run = bill_contracts(connection, clock, period=MAY, actor="ops")
     invoice_id = run.created[0].invoice_id or ""
     _pay(connection, clock, invoice_id, "500.00")
     found = build_collections(connection, MAY)
-    assert found.collected == Money.parse("500.00")
-    assert found.still_owed == Money.parse("740.00")
+    assert found.collected.is_zero
+    assert found.still_owed == Money.parse("1240.00")
     assert found.balances
-    assert round(found.collected_share, 4) == Decimal("0.4032")
+    assert found.collected_share == Decimal(0)
+    june = build_collections(connection, JUNE)
+    assert june.collected == Money.parse("500.00")
+    assert june.still_owed == Money.parse("-500.00")
 
 
 def test_a_credit_note_and_a_write_off_are_counted(yard) -> None:
@@ -96,9 +99,13 @@ def test_a_credit_note_and_a_write_off_are_counted(yard) -> None:
         actor="ops",
     )
     found = build_collections(connection, MAY)
+    assert found.credited.is_zero
+    assert found.written_off.is_zero
+    assert found.still_owed == Money.parse("1240.00")
+    found = build_collections(connection, JUNE)
     assert found.credited == Money.parse("40.00")
     assert found.written_off == Money.parse("200.00")
-    assert found.still_owed == Money.parse("1000.00")
+    assert found.still_owed == Money.parse("-240.00")
     assert found.balances
 
 
@@ -108,9 +115,9 @@ def test_money_for_another_month_does_not_show_here(yard) -> None:
     bill_contracts(connection, clock, period=JUNE, actor="ops")
     _pay(connection, clock, may, "1240.00")
     june = build_collections(connection, JUNE)
-    assert june.collected.is_zero
-    assert june.still_owed == june.billed
-    assert build_collections(connection, MAY).collected == Money.parse("1240.00")
+    assert june.collected == Money.parse("1240.00")
+    assert june.still_owed.is_zero
+    assert build_collections(connection, MAY).collected.is_zero
 
 
 def test_a_month_with_no_billing_balances_at_nothing(yard) -> None:
@@ -233,7 +240,7 @@ def test_the_owner_split_puts_the_largest_debt_first(yard) -> None:
     )
     _pay(connection, clock, first, "1240.00")
     owners = collections_by_owner(connection, MAY)
-    assert [owner.still_owed.cents for owner in owners] == [60000, 0]
+    assert [owner.still_owed.cents for owner in owners] == [124000, 60000]
     assert all(owner.balances for owner in owners)
 
 
@@ -259,8 +266,10 @@ def test_a_past_date_reads_only_the_money_that_had_arrived(yard) -> None:
     assert before.collected.is_zero
     assert before.still_owed == before.charged
     assert before.balances
+    assert after == before
+    after = build_collections(connection, JUNE, as_of=date(2026, 6, 5))
     assert after.collected == Money.parse("500.00")
-    assert after.still_owed == Money.parse("740.00")
+    assert after.still_owed == Money.parse("-500.00")
     assert after.balances
 
 

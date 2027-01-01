@@ -14,6 +14,7 @@ from datetime import date
 from decimal import Decimal
 
 from sliphaven.money import Money
+from sliphaven.store.money_days import contract_balances
 from sliphaven.store.repositories.common import text
 
 
@@ -76,41 +77,11 @@ class DepositCoverReport:
         return tuple(row for row in self.rows if row.covers_in_full)
 
 
-def _held_by_contract(connection: sqlite3.Connection) -> dict[str, int]:
-    """What is still held on each contract, in cents, from the deposit movements."""
-    rows = connection.execute(
-        """
-        SELECT contract_id, SUM(
-                   CASE kind WHEN 'received' THEN amount_cents
-                             WHEN 'restored' THEN amount_cents
-                             ELSE -amount_cents END
-               ) AS held
-          FROM deposits
-         GROUP BY contract_id
-        """
-    ).fetchall()
-    return {text(row, "contract_id"): int(row["held"]) for row in rows}
-
-
-def _owed_by_contract(connection: sqlite3.Connection) -> dict[str, int]:
-    """What each contract's issued invoices still owe, in cents."""
-    rows = connection.execute(
-        """
-        SELECT subject_id, SUM(total_cents - paid_cents) AS owed
-          FROM invoices
-         WHERE status = 'issued' AND subject_kind = 'contract'
-         GROUP BY subject_id
-        """
-    ).fetchall()
-    return {text(row, "subject_id"): int(row["owed"]) for row in rows}
-
-
 def build_deposit_cover(
     connection: sqlite3.Connection, *, on: date, only_covered: bool = False
 ) -> DepositCoverReport:
     """Every running contract that owes money while a deposit is held, largest debt first."""
-    held = _held_by_contract(connection)
-    owed = _owed_by_contract(connection)
+    owed, held = contract_balances(connection, on)
     candidates = sorted(
         (
             (contract_id, cents)
@@ -126,11 +97,12 @@ def build_deposit_cover(
         for row in connection.execute(
             """
             SELECT c.id AS id, c.owner_id AS owner_id, o.name AS owner_name, b.code AS berth_code
-              FROM contracts c
+              FROM billable_contracts c
               JOIN owners o ON o.id = c.owner_id
               JOIN berths b ON b.id = c.berth_id
-             WHERE c.status IN ('active', 'suspended')
-            """
+             WHERE c.start_date <= ?
+            """,
+            (on.isoformat(),),
         ).fetchall()
     }
     rows: list[CoveredAccount] = []

@@ -18,7 +18,7 @@ from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
 from sliphaven.spec.enums import Account
-from sliphaven.store.repositories.common import integer
+from sliphaven.store.money_days import movements
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,52 +44,31 @@ class CashReport:
         return self.closing - self.held_for_owners
 
 
-def _sum(connection: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> int:
-    row = connection.execute(sql, params).fetchone()
-    return integer(row, "total") if row is not None else 0
-
-
 def build_cash_report(connection: sqlite3.Connection, period: DateRange) -> CashReport:
-    """Cash in, cash out and the closing position for one period."""
-    start = period.start.isoformat()
-    end = period.end.isoformat()
-    opening = _sum(
+    """Ledger balances at close, with receipts and returns inside the window."""
+    balances = {
+        row["account"]: Money(row["net"])
+        for row in movements(
+            connection,
+            "SELECT account,sum(debit_cents-credit_cents) net FROM dated_ledger GROUP BY account",
+            DateRange(date.min, period.end),
+        )
+    }
+    cash = movements(
         connection,
-        "SELECT coalesce(sum(debit_cents - credit_cents), 0) AS total FROM ledger_entries "
-        "WHERE account = ? AND created_at < ?",
-        (Account.CASH.value, start),
-    )
-    taken = _sum(
-        connection,
-        "SELECT coalesce(sum(debit_cents), 0) AS total FROM ledger_entries "
-        "WHERE account = ? AND created_at >= ? AND created_at < ?",
-        (Account.CASH.value, start, end),
-    )
-    spent = _sum(
-        connection,
-        "SELECT coalesce(sum(credit_cents), 0) AS total FROM ledger_entries "
-        "WHERE account = ? AND created_at >= ? AND created_at < ?",
-        (Account.CASH.value, start, end),
-    )
-    held = _sum(
-        connection,
-        "SELECT coalesce(sum(credit_cents - debit_cents), 0) AS total FROM ledger_entries "
-        "WHERE account = ? AND created_at < ?",
-        (Account.CUSTOMER_DEPOSITS.value, end),
-    )
-    receivable = _sum(
-        connection,
-        "SELECT coalesce(sum(debit_cents - credit_cents), 0) AS total FROM ledger_entries "
-        "WHERE account = ? AND created_at < ?",
-        (Account.RECEIVABLE.value, end),
-    )
+        "SELECT coalesce(sum(debit_cents),0) taken,coalesce(sum(credit_cents),0) spent "
+        "FROM dated_ledger WHERE account=?",
+        period,
+        params=(Account.CASH.value,),
+    )[0]
+    taken, spent = Money(cash["taken"]), Money(cash["spent"])
     return CashReport(
         period=period,
-        opening=Money(opening),
-        taken=Money(taken),
-        spent=Money(spent),
-        held_for_owners=Money(held),
-        receivable=Money(receivable),
+        opening=balances.get(Account.CASH.value, Money.zero()) - taken + spent,
+        taken=taken,
+        spent=spent,
+        held_for_owners=Money.zero() - balances.get(Account.CUSTOMER_DEPOSITS.value, Money.zero()),
+        receivable=balances.get(Account.RECEIVABLE.value, Money.zero()),
     )
 
 

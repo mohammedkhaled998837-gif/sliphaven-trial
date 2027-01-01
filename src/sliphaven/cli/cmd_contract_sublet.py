@@ -7,6 +7,7 @@ from datetime import date
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.sublet import cancel_sublet, charge_sublet_share, let_berth
 from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Sublet
@@ -149,7 +150,7 @@ def cancel(context: AppContext, sublet_id: str, cancelled_on: date | None) -> No
 @click.command("charge-sublet")
 @click.argument("invoice")
 @click.argument("sublet_id")
-@click.option("--on", "charged_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "charged_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def charge_share(
     context: AppContext, invoice: str, sublet_id: str, charged_on: date | None

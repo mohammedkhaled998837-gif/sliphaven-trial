@@ -19,6 +19,7 @@ from datetime import date
 from sliphaven.domain.reports.series import month_windows
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -100,13 +101,12 @@ class TakingsReport:
 
 def build_takings(connection: sqlite3.Connection, period: DateRange) -> TakingsReport:
     """Every payment in the window, grouped by the day it was received and its method."""
-    rows = connection.execute(
-        "SELECT received_on AS day, method AS method, sum(amount_cents) AS total,"
-        " count(*) AS payments FROM payments"
-        " WHERE received_on >= ? AND received_on < ?"
-        " GROUP BY day, method ORDER BY day, method",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+    rows = movements(
+        connection,
+        "SELECT day,description AS method,sum(paid) AS total,count(*) AS payments "
+        "FROM movements WHERE event='payment' GROUP BY day,method ORDER BY day,method",
+        period,
+    )
     by_day: dict[date, dict[str, Money]] = {}
     counts: dict[date, int] = {}
     for row in rows:
@@ -120,11 +120,11 @@ def build_takings(connection: sqlite3.Connection, period: DateRange) -> TakingsR
         rows=tuple(
             DayTakings(
                 day=day,
-                by_method=by_day[day],
-                count=counts[day],
+                by_method=by_day.get(day, {}),
+                count=counts.get(day, 0),
                 reversed_by_method=taken_back.get(day, {}),
             )
-            for day in sorted(by_day)
+            for day in sorted(by_day.keys() | taken_back.keys())
         ),
     )
 
@@ -132,18 +132,13 @@ def build_takings(connection: sqlite3.Connection, period: DateRange) -> TakingsR
 def _reversed_by_day(
     connection: sqlite3.Connection, period: DateRange
 ) -> dict[date, dict[str, Money]]:
-    """The money received in the window that was later taken back, per day and method.
-
-    A reversal can land in a later month than the payment, so the window is the day the money
-    arrived: the drawer counted it then, and the correction is what makes that count wrong now.
-    """
-    rows = connection.execute(
-        "SELECT received_on AS day, method AS method, sum(amount_cents) AS total"
-        " FROM payments"
-        " WHERE received_on >= ? AND received_on < ? AND reversed_on IS NOT NULL"
-        " GROUP BY day, method ORDER BY day, method",
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+    """Count a reversal on its own day, including days with no receipts."""
+    rows = movements(
+        connection,
+        "SELECT m.day,p.method,sum(-m.paid) AS total FROM movements m JOIN payments p ON p.id=m.id "
+        "WHERE m.event='reversal' GROUP BY m.day,p.method ORDER BY m.day,p.method",
+        period,
+    )
     found: dict[date, dict[str, Money]] = {}
     for row in rows:
         day = date.fromisoformat(text(row, "day"))
@@ -171,22 +166,18 @@ def takings_by_dock(connection: sqlite3.Connection, period: DateRange) -> tuple[
     berth of a dock: that chain is the only honest way to say which pontoon paid. A payment on a
     short stay has no contract, so it lands under the berth the stay used.
     """
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT coalesce(d.name, 'unberth') AS dock_name, p.method AS method,
-               sum(p.amount_cents) AS amount, count(*) AS moves
-          FROM payments p
-          JOIN invoices i ON i.id = p.invoice_id
-          LEFT JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-          LEFT JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id
-          LEFT JOIN berths b ON b.id = coalesce(c.berth_id, s.berth_id)
-          LEFT JOIN docks d ON d.id = b.dock_id
-         WHERE p.received_on BETWEEN ? AND ?
-         GROUP BY dock_name, method
-         ORDER BY dock_name, method
+        SELECT coalesce(d.name,'unberth') dock_name,p.method,sum(m.paid) amount,
+               sum(m.event='payment') moves
+        FROM movements m JOIN payments p ON p.id=m.id
+        LEFT JOIN berths b ON b.id=m.berth_id LEFT JOIN docks d ON d.id=b.dock_id
+        WHERE m.event IN ('payment','reversal')
+        GROUP BY dock_name,p.method ORDER BY dock_name,p.method
         """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     collected: dict[str, dict[str, Money]] = {}
     counts: dict[str, int] = {}
     for row in rows:

@@ -17,14 +17,10 @@ from sliphaven.cli.csvout import write_csv
 from sliphaven.cli.kit import AppContext, DateParam
 from sliphaven.domain.reports.statement import DepositMovement, StatementFee, build_statement
 from sliphaven.spec.entities import Invoice, Payment
-from sliphaven.spec.enums import InvoiceStatus
-from sliphaven.store.repositories.contracts import ContractRepository
-from sliphaven.store.repositories.deposits import DepositRepository
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.late_fees import LateFeeRepository
 from sliphaven.store.repositories.owners import OwnerRepository
 from sliphaven.store.repositories.payments import PaymentRepository
-from sliphaven.store.repositories.stays import StayRepository
 
 
 def register(root: click.Group) -> None:
@@ -54,6 +50,7 @@ def statement(context: AppContext, owner_id: str, start: date, end: date, destin
         end=end,
         deposits=movements,
         fees=_statement_fees(context, invoices),
+        connection=context.connection,
     )
     balances = result.running_balances()
     written = write_csv(
@@ -127,6 +124,7 @@ def statements(context: AppContext, month: str | None, directory: str) -> None:
             end=period.end,
             deposits=movements,
             fees=_statement_fees(context, invoices),
+            connection=context.connection,
         )
         if not result.entries:
             continue
@@ -181,41 +179,16 @@ def _statement_inputs(
     the contract and stay ids are collected first and the invoices matched against
     them, rather than the other way round.
     """
-    contract_ids = [
-        contract.id
-        for contract in ContractRepository(context.connection, context.clock).list_all(
-            owner_id=owner_id
-        )
-    ]
-    stay_ids = {
-        stay.id
-        for stay in StayRepository(context.connection, context.clock).list_all(owner_id=owner_id)
-    }
-    subjects = {"contract": set(contract_ids), "stay": stay_ids}
-    invoices = [
-        invoice
-        for invoice in InvoiceRepository(context.connection, context.clock).list_all(
-            status=InvoiceStatus.ISSUED
-        )
-        if invoice.subject_id in subjects.get(invoice.subject_kind, set())
-    ]
+    from sliphaven.domain.reports.statement import owner_deposits
+
+    invoices = InvoiceRepository(context.connection, context.clock).list_for_owner(owner_id)
     payments_repository = PaymentRepository(context.connection, context.clock)
     payments = [
         payment
         for invoice in invoices
         for payment in payments_repository.list_for_invoice(invoice.id)
     ]
-    repository = DepositRepository(context.connection, context.clock)
-    movements = [
-        DepositMovement(
-            on=movement.moved_on,
-            contract_id=contract_id,
-            kind=movement.kind,
-            amount=movement.amount,
-        )
-        for contract_id in contract_ids
-        for movement in repository.movements(contract_id)
-    ]
+    movements = owner_deposits(context.connection, owner_id)
     return invoices, payments, movements
 
 

@@ -7,6 +7,7 @@ from datetime import date
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, listing, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.maintenance import close_work_order, open_work_order
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
@@ -151,7 +152,7 @@ def list_orders(
 
 @work.command("done")
 @click.argument("work_id")
-@click.option("--on", "completed_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "completed_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--cost", default=None, type=MoneyParam(), help="What the job cost the marina.")
 @click.option(
     "--anyway",
@@ -196,7 +197,7 @@ def done(
     help="Percent the marina adds on top of what the job cost.",
 )
 @click.option("--amount", default=None, type=MoneyParam(), help="Charge this instead of the cost.")
-@click.option("--on", "billed_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "billed_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def bill(
     context: AppContext,
@@ -412,7 +413,7 @@ def step_remove(context: AppContext, step_id: str) -> None:
 
 @step.command("done")
 @click.argument("step_id")
-@click.option("--on", "done_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "done_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def step_done(context: AppContext, step_id: str, done_on: date | None) -> None:
     """Tick a step off, on the day it was actually done."""

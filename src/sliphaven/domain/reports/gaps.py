@@ -69,12 +69,11 @@ class GapReport:
 def _booked_days(connection: sqlite3.Connection, period: DateRange) -> dict[str, list[date]]:
     """Every day each berth had a boat on it inside the window."""
     rows = connection.execute(
-        "SELECT berth_id, start_date AS from_date, end_date AS to_date FROM contracts "
-        "WHERE status IN ('active', 'suspended') AND end_date > ? AND start_date < ? "
+        "SELECT berth_id, start_date AS from_date, service_end AS to_date FROM billable_contracts "
+        "WHERE service_end > ? AND start_date < ? "
         "UNION ALL "
-        "SELECT berth_id, arrival_date, departure_date FROM stays "
-        "WHERE status IN ('planned', 'checked_in', 'checked_out') "
-        "  AND departure_date > ? AND arrival_date < ?",
+        "SELECT berth_id, arrival_date, service_end FROM occupied_stays "
+        "WHERE service_end > ? AND arrival_date < ?",
         (
             period.start.isoformat(),
             period.end.isoformat(),

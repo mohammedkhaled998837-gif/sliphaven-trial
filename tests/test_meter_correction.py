@@ -14,7 +14,7 @@ import pytest
 
 from sliphaven.clock import FixedClock
 from sliphaven.domain.reading_correction import correct_reading
-from sliphaven.errors import ConflictError, RuleViolation
+from sliphaven.errors import ConflictError
 from sliphaven.money import Money
 from sliphaven.store.repositories.invoices import InvoiceRepository
 from sliphaven.store.repositories.meters import MeterRepository
@@ -102,18 +102,20 @@ def test_a_correction_needs_a_reason(cli_yard: dict[str, object]) -> None:
     assert "reason" in errors
 
 
-def test_the_same_reading_cannot_be_corrected_twice(cli_yard: dict[str, object]) -> None:
+def test_meter_can_be_corrected_twice(cli_yard: dict[str, object]) -> None:
     _stay, reading = _reading(cli_yard)
     ok(
         ["meter", "correct", reading, "--kwh", "34", "--reason", "a digit was keyed out"],
         db=cli_yard["db"],  # type: ignore[arg-type]
     )
-    status, _out, errors = invoke_streams(
+    status, payload = invoke_json(
         ["meter", "correct", reading, "--kwh", "30", "--reason", "a digit was keyed out"],
         db=cli_yard["db"],  # type: ignore[arg-type]
     )
-    assert status == 1
-    assert "already been corrected" in errors
+    assert status == 0
+    assert payload["was_kwh"] == 34
+    assert payload["now_kwh"] == 30
+    assert payload["difference_kwh"] == -4
 
 
 def test_a_month_already_billed_is_refused(cli_yard: dict[str, object]) -> None:
@@ -121,7 +123,7 @@ def test_a_month_already_billed_is_refused(cli_yard: dict[str, object]) -> None:
     db = cli_yard["db"]
     from tests.cli_yard import billed_contract
 
-    contract = billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
+    contract = billed_contract(db, cli_yard)
     ok(
         [
             "meter",
@@ -137,6 +139,24 @@ def test_a_month_already_billed_is_refused(cli_yard: dict[str, object]) -> None:
         ],
         db=db,  # type: ignore[arg-type]
     )
+    ok(["invoice", "run", "--month", "2026-05"], db=cli_yard)
+    status, _, errors = invoke_streams(
+        [
+            "meter",
+            "record",
+            "--berth",
+            str(cli_yard["berth"]),
+            "--contract",
+            contract,
+            "--on",
+            "2026-05-15",
+            "--kwh",
+            "45",
+        ],
+        db=cli_yard,
+    )
+    assert status == 2
+    assert "already billed" in errors
     reading = str(
         invoke_json(["meter", "list", "--contract", contract], db=db)[1]["readings"][0]["id"]  # type: ignore[arg-type]
     )
@@ -306,7 +326,7 @@ def test_a_billed_month_moves_the_invoice_when_asked_to_rebill(
     assert before - after == Money(-correction.rebilled_cents)
 
 
-def test_a_settled_invoice_is_refused_and_points_at_a_refund(
+def test_a_settled_invoice_frees_the_excess(
     connection: sqlite3.Connection, clock: FixedClock
 ) -> None:
     reading, invoice_id = _billed_with_power(connection, clock)
@@ -319,17 +339,18 @@ def test_a_settled_invoice_is_refused_and_points_at_a_refund(
         reference=None,
         actor="ops",
     )
-    with pytest.raises(RuleViolation):
-        correct_reading(
-            connection,
-            clock,
-            reading.id,
-            kwh_milli=34_000,
-            reason="a digit was keyed out",
-            on=clock.today(),
-            actor="ops",
-            rebill=True,
-        )
+    correction = correct_reading(
+        connection,
+        clock,
+        reading.id,
+        kwh_milli=34_000,
+        reason="a digit was keyed out",
+        on=clock.today(),
+        actor="ops",
+        rebill=True,
+    )
+    assert correction.rebilled_cents == -132
+    assert InvoiceRepository(connection, clock).get(invoice_id).outstanding.cents == -132
 
 
 def test_the_report_says_what_a_correction_moved_on_a_bill(

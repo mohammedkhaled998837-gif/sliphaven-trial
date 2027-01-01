@@ -80,7 +80,7 @@ def _to_line(row: sqlite3.Row) -> InvoiceLine:
 
 
 def _optional_date(value: str | None) -> date | None:
-    return None if value is None else date.fromisoformat(value)
+    return None if not value else date.fromisoformat(value)
 
 
 class InvoiceRepository(Audited):
@@ -139,6 +139,7 @@ class InvoiceRepository(Audited):
                     "id": new_id("lin", now=self._clock.now()),
                     "invoice_id": invoice_id,
                     "ordinal": ordinal,
+                    "source": "bill",
                     "kind": line.kind.value,
                     "description": line.description.strip(),
                     "quantity_milli": line.quantity_milli,
@@ -170,6 +171,8 @@ class InvoiceRepository(Audited):
         description: str,
         amount: Money,
         actor: str,
+        on: date,
+        metered: int | None = None,
     ) -> Invoice:
         """Add one charge to an issued invoice, and raise its total by that much."""
         actor = require_actor(actor)
@@ -198,7 +201,9 @@ class InvoiceRepository(Audited):
                 "ordinal": int(next_ordinal),
                 "kind": kind.value,
                 "description": clean,
-                "quantity_milli": 1000,
+                "quantity_milli": 1000 if metered is None else metered,
+                "posted_on": on.isoformat(),
+                "source": "charge" if metered is None else "meter",
                 "unit_amount_cents": amount.cents,
                 "amount_cents": amount.cents,
             },
@@ -211,7 +216,13 @@ class InvoiceRepository(Audited):
             "invoice.charge",
             "invoice",
             invoice_id,
-            {"kind": kind.value, "amount_cents": amount.cents, "description": clean},
+            {
+                "kind": kind.value,
+                "metered": metered is not None,
+                "amount_cents": amount.cents,
+                "description": clean,
+                "on": on.isoformat(),
+            },
             actor=actor,
         )
         return self.get(invoice_id)
@@ -249,30 +260,61 @@ class InvoiceRepository(Audited):
         """Every invoice raised on a berth of one dock, oldest first."""
         rows = self._rows(
             f"SELECT {_INVOICE_COLUMNS} FROM invoices i WHERE"
-            " i.subject_kind = 'contract' AND i.subject_id IN"
-            "   (SELECT c.id FROM contracts c JOIN berths b ON b.id = c.berth_id"
-            "     WHERE b.dock_id = ?)"
+            " json_extract(i.terms,'$.berth') IN (SELECT id FROM berths WHERE dock_id=?)"
             " ORDER BY coalesce(i.issued_on, i.period_start), i.number",
             (dock_id,),
         )
         return [_to_invoice(row) for row in rows]
 
     def list_for_owner(self, owner_id: str) -> list[Invoice]:
-        """Every invoice raised against one owner, oldest first.
-
-        An owner holds contracts and stays, and the bills follow whichever it was, so the
-        query joins both subjects rather than assuming a contract.
-        """
+        """An invoice keeps the customer it was issued to after a transfer."""
         rows = self._rows(
-            f"SELECT {_INVOICE_COLUMNS} FROM invoices i WHERE"
-            " (i.subject_kind = 'contract' AND i.subject_id IN"
-            "   (SELECT id FROM contracts WHERE owner_id = ?))"
-            " OR (i.subject_kind = 'stay' AND i.subject_id IN"
-            "   (SELECT id FROM stays WHERE owner_id = ?))"
-            " ORDER BY coalesce(i.issued_on, i.period_start), i.number",
-            (owner_id, owner_id),
+            f"SELECT {_INVOICE_COLUMNS} FROM invoices i WHERE "
+            "json_extract(i.terms,'$.owner')=? "
+            "ORDER BY coalesce(i.issued_on, i.period_start), i.number",
+            (owner_id,),
         )
         return [_to_invoice(row) for row in rows]
+
+    def register(self, period: DateRange, *, status: InvoiceStatus | None = None) -> list[Invoice]:
+        """Documents billed inside a window as they stood at its close."""
+        from dataclasses import replace
+        from datetime import timedelta
+
+        from sliphaven.store.money_days import movements
+
+        if status is InvoiceStatus.DRAFT:
+            return self.list_all(period=period, status=status)
+        rows = movements(
+            self._connection,
+            """
+            SELECT b.*,i.voided_on FROM balances b JOIN invoice_days i ON i.id=b.id
+            WHERE i.billed_on>=? AND i.billed_on<? ORDER BY b.number
+        """,
+            through=period.end - timedelta(days=1),
+            params=(period.start.isoformat(), period.end.isoformat()),
+        )
+        docs = {doc.id: doc for doc in self.list_by_ids([row["id"] for row in rows])}
+        result = []
+        for row in rows:
+            void = row["voided_on"]
+            state = (
+                InvoiceStatus.VOID
+                if void and void < period.end.isoformat()
+                else InvoiceStatus.ISSUED
+            )
+            if status is None or state is status:
+                result.append(
+                    replace(
+                        docs[row["id"]],
+                        status=state,
+                        total=Money(row["total_cents"]),
+                        paid=Money(row["paid_cents"]),
+                        credited=Money(row["credited_cents"]),
+                        written_off=Money(row["written_off_cents"]),
+                    )
+                )
+        return result
 
     def list_all(
         self, *, status: InvoiceStatus | None = None, period: DateRange | None = None
@@ -382,27 +424,61 @@ class InvoiceRepository(Audited):
             actor=actor,
         )
 
+    def _void_steps(self, invoice: Invoice) -> str:
+        """Name each obstacle and a command that operates on the affected document."""
+        steps = []
+        on = self._clock.today()
+        if invoice.paid.cents > 0:
+            applied = Money(
+                self._connection.execute(
+                    "SELECT coalesce(sum(paid),0) FROM money_movements "
+                    "WHERE invoice_id=? AND event='deposit'",
+                    (invoice.id,),
+                ).fetchone()[0]
+            )
+            if applied.cents:
+                steps.append(
+                    f"deposit applied: contract deposit unapply {invoice.subject_id} "
+                    f"{invoice.number} --amount {applied} --on {on} --reason correction"
+                )
+            cash = invoice.paid - applied
+            if cash.cents > 0:
+                steps.append(
+                    f"invoice with payments cannot be voided: payment refund "
+                    f"--invoice {invoice.number} --amount {cash} --reason correction"
+                )
+        if invoice.credited.cents > 0:
+            remainder = invoice.outstanding + invoice.paid
+            action = (
+                f"invoice credit --invoice {invoice.number} --amount {remainder} "
+                f"--on {on} --reason correction"
+                if remainder.cents > 0
+                else f"invoice show {invoice.number}"
+            )
+            steps.append(f"invoice has been credited and cannot be voided: {action}")
+        return "; ".join(steps)
+
     def void(self, invoice_id: str, *, reason: str, actor: str) -> Invoice:
         actor = require_actor(actor)
         invoice = self.get(invoice_id)
         if invoice.status is InvoiceStatus.VOID:
             return invoice
-        if invoice.paid.cents > 0:
+        if invoice.paid.cents > 0 or invoice.credited.cents > 0:
             raise ConflictError(
-                "an invoice with payments cannot be voided; credit it instead",
+                self._void_steps(invoice),
                 invoice=invoice.number,
                 paid_cents=invoice.paid.cents,
-            )
-        if invoice.credited.cents > 0:
-            raise ConflictError(
-                "an invoice that has been credited cannot be voided; credit the rest instead",
-                invoice=invoice.number,
                 credited_cents=invoice.credited.cents,
             )
         clean_reason = reason.strip()
         if not clean_reason:
             raise ValidationError("voiding an invoice needs a reason")
-        self._connection.execute("UPDATE invoices SET status = 'void' WHERE id = ?", (invoice_id,))
+        self._connection.execute(
+            # Old schemas require a non-null value for every void. Empty means never issued.
+            "UPDATE invoices SET status='void', issued_on=coalesce(issued_on,''),"
+            " voided_on=? WHERE id = ?",
+            (self._clock.today().isoformat(), invoice_id),
+        )
         return self._changed(
             "invoice.void",
             invoice,
@@ -472,13 +548,12 @@ class InvoiceRepository(Audited):
         A report that ages a past date cannot read today's balance: the money
         that arrived afterwards did not exist yet.
         """
-        rows = self._rows(
-            "SELECT invoice_id, sum(amount_cents) AS settled FROM ("
-            "  SELECT invoice_id, amount_cents FROM payments WHERE received_on <= ?"
-            "  UNION ALL"
-            "  SELECT invoice_id, amount_cents FROM credit_notes WHERE issued_on <= ?"
-            ") GROUP BY invoice_id",
-            (day.isoformat(), day.isoformat()),
+        from sliphaven.store.money_days import movements
+
+        rows = movements(
+            self._connection,
+            "SELECT id invoice_id,total_cents-outstanding settled FROM balances",
+            through=day,
         )
         return {text(row, "invoice_id"): Money(integer(row, "settled")) for row in rows}
 
@@ -536,6 +611,7 @@ class InvoiceRepository(Audited):
                 LedgerEntryInput(Account.BAD_DEBT, debit=amount),
                 LedgerEntryInput(Account.RECEIVABLE, credit=amount),
             ],
+            on=written_on,
             memo=f"Invoice {invoice.number} written off: {clean_reason}",
         )
         self.audit(

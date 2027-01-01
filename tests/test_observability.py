@@ -13,6 +13,7 @@ from sliphaven.clock import FixedClock
 from sliphaven.observability.errors import DSN_VARIABLE, install_error_tracking, start_client
 from sliphaven.observability.health import MIN_FREE_BYTES, Check, HealthReport, check_health
 from sliphaven.observability.metrics import collect_metrics, render_prometheus
+from sliphaven.store.migrations import load_migrations
 from tests.cli_runner import invoke, ok
 
 
@@ -71,6 +72,15 @@ def test_the_healthcheck_command_exits_healthy_on_a_seeded_database(tmp_path: Pa
     assert "FAILED" not in output
 
 
+def test_a_database_named_without_its_folder_is_healthy(
+    connection: sqlite3.Connection, clock: FixedClock, tmp_path: Path, monkeypatch
+):
+    """The README starts with ./marina.db, and the office runs from that folder."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "desk.db").touch()
+    assert healthy(connection, clock, Path("desk.db")).is_healthy
+
+
 def test_the_healthcheck_command_exits_negative_when_a_check_fails(tmp_path: Path, monkeypatch):
     """The exit status is what Docker and a cron mailer read, so it is tested."""
     db = tmp_path / "marina.db"
@@ -88,7 +98,7 @@ def test_metrics_read_the_marina_as_it_stands(connection: sqlite3.Connection, cl
     }
     assert samples["berths"] == 0
     assert samples["occupancy_ratio"] == 0.0
-    assert samples["schema_version"] == 48
+    assert samples["schema_version"] == load_migrations()[-1].version
 
 
 def test_the_exposition_names_every_metric_once(connection: sqlite3.Connection, clock: FixedClock):

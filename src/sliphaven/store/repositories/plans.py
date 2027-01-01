@@ -107,8 +107,16 @@ class PlanRepository(Audited):
             raise KeyError(plan_id)
         return _to_plan(row)
 
-    def for_invoice(self, invoice_id: str) -> PaymentPlan | None:
+    def for_invoice(self, invoice_id: str, *, on: date | None = None) -> PaymentPlan | None:
         """The plan in force on an invoice; a cancelled one is history, not a plan."""
+        if on is not None:
+            row = self._row(
+                f"SELECT {_PLAN_COLUMNS} FROM payment_plans "
+                "WHERE invoice_id=? AND agreed_on<=? "
+                "AND (cancelled_on IS NULL OR cancelled_on>?)",
+                (invoice_id, on.isoformat(), on.isoformat()),
+            )
+            return None if row is None else _to_plan(row)
         row = self._row(
             f"SELECT {_PLAN_COLUMNS} FROM payment_plans"
             " WHERE invoice_id = ? AND cancelled_on IS NULL",

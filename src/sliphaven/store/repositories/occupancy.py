@@ -37,14 +37,16 @@ class OccupancyRepository(Audited):
         rows = self._rows(
             """
             SELECT 'contract' AS kind, id AS ref_id, berth_id, NULL AS dock_id,
-                   start_date AS from_date, end_date AS to_date, status
-              FROM contracts
-             WHERE end_date > ? AND start_date < ?
+                   start_date AS from_date, service_end AS to_date,
+                   CASE WHEN status='terminated' THEN 'active' ELSE status END status
+              FROM billable_contracts
+             WHERE service_end > ? AND start_date < ? AND service_end>start_date
             UNION ALL
             SELECT 'stay', id, berth_id, NULL,
-                   arrival_date, departure_date, status
-              FROM stays
-             WHERE departure_date > ? AND arrival_date < ?
+                   arrival_date, service_end,
+                   CASE WHEN status='checked_out' THEN 'checked_in' ELSE status END
+              FROM occupied_stays
+             WHERE service_end > ? AND arrival_date < ? AND service_end>arrival_date
             UNION ALL
             SELECT 'closure', id, berth_id, dock_id,
                    start_date, end_date, 'closed'

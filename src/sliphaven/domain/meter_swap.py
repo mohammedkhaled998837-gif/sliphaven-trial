@@ -68,6 +68,9 @@ def swap_meter(
     swaps = MeterSwapRepository(connection, clock)
     if swaps.on_day(berth.id, on) is not None:
         raise ValidationError("that berth already changed meter on that day", berth=berth.code)
+    check_swap(
+        connection, "meter", berth.id, on, closing_kwh * METER_STEP, opening_kwh * METER_STEP
+    )
     live = _live_agreement(connection, clock, berth.id, on)
     with transaction(connection):
         swap = swaps.create(
@@ -109,3 +112,65 @@ def _live_agreement(
         ):
             return window
     return None
+
+
+def check_swap(
+    db: sqlite3.Connection, utility: str, berth: str, day: date, closing: int, opening: int
+) -> None:
+    from sliphaven.domain.dials import check_successor, neighbours
+
+    if min(closing, opening) < 0:
+        raise ValidationError("a dial cannot be negative")
+    if db.execute(
+        "SELECT 1 FROM dial_points WHERE utility=? AND berth_id=? AND read_on=?",
+        (utility, berth, day.isoformat()),
+    ).fetchone():
+        raise ValidationError("that berth already has a reading or change on this day")
+    before, after = neighbours(db, utility, berth, day)
+    if before and closing < before["amount"]:
+        raise ValidationError("closing dial is below the last reading")
+    if after:
+        check_successor(db, after)
+        if opening > after["amount"]:
+            raise ValidationError("opening dial exceeds the following reading")
+
+
+def swap_water(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    berth: str,
+    day: date,
+    *,
+    closing: int,
+    opening: int,
+    old_serial: str,
+    new_serial: str,
+    reason: str,
+    actor: str,
+) -> str | None:
+    """Close the old dial against the occupant and keep both serials on the berth."""
+    from sliphaven.store.repositories.water import WaterReadingRepository
+
+    if not old_serial.strip() or not new_serial.strip() or old_serial.strip() == new_serial.strip():
+        raise ValidationError("the new water meter needs a different serial")
+    with transaction(connection):
+        check_swap(connection, "water", berth, day, closing, opening)
+        live = _live_agreement(connection, clock, berth, day)
+        connection.execute(
+            "INSERT INTO water_swaps VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,?)",
+            (berth, day.isoformat(), closing, opening, old_serial, new_serial, reason, actor),
+        )
+        if not live:
+            return None
+        return (
+            WaterReadingRepository(connection, clock)
+            .record(
+                berth_id=berth,
+                read_on=day,
+                litres=closing,
+                actor=actor,
+                contract_id=live.ref_id if live.kind == "contract" else None,
+                stay_id=live.ref_id if live.kind == "stay" else None,
+            )
+            .id
+        )

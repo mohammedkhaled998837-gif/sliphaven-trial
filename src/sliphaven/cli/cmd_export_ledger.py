@@ -35,7 +35,7 @@ def ledger_export(
     entries = LedgerRepository(context.connection, context.clock).entries(since=since, until=until)
     rows = [
         [
-            entry.created_at[:10],
+            entry.posted_on or "unknown",
             entry.account,
             str(entry.debit) if not entry.debit.is_zero else "",
             str(entry.credit) if not entry.credit.is_zero else "",

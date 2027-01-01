@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import text
 
 #: A window longer than a season is not a week's work, it is the whole yard.
@@ -83,28 +84,27 @@ def build_departure_report(
     horizon = on + timedelta(days=window_days)
     rows = connection.execute(
         """
-        SELECT 'stay' AS kind, s.id AS reference, s.departure_date AS leaves_on,
+        SELECT 'stay' AS kind, s.id AS reference, s.service_end AS leaves_on,
                s.owner_id AS owner_id, o.name AS owner_name, v.name AS vessel_name,
                b.code AS berth_code
-          FROM stays s
+          FROM occupied_stays s
           JOIN owners o ON o.id = s.owner_id
           JOIN vessels v ON v.id = s.vessel_id
           JOIN berths b ON b.id = s.berth_id
-         WHERE s.status IN ('planned', 'checked_in')
-           AND s.departure_date > ? AND s.departure_date <= ?
+         WHERE s.service_end > ? AND s.service_end <= ?
         UNION ALL
-        SELECT 'contract', c.id, c.end_date, c.owner_id, o.name, v.name, b.code
-          FROM contracts c
+        SELECT 'contract', c.id, c.agreed_end, c.owner_id, o.name, v.name, b.code
+          FROM (SELECT * FROM contract_terms WHERE ? BETWEEN since AND until_day) c
           JOIN owners o ON o.id = c.owner_id
           JOIN vessels v ON v.id = c.vessel_id
           JOIN berths b ON b.id = c.berth_id
-         WHERE c.status IN ('active', 'suspended')
-           AND c.end_date > ? AND c.end_date <= ?
+         WHERE c.agreed_end > ? AND c.agreed_end <= ?
          ORDER BY leaves_on, vessel_name
         """,
         (
             on.isoformat(),
             horizon.isoformat(),
+            on.isoformat(),
             on.isoformat(),
             horizon.isoformat(),
         ),
@@ -112,21 +112,19 @@ def build_departure_report(
     return DepartureReport(
         on=on,
         window_days=window_days,
-        rows=tuple(_row_with_balance(connection, row) for row in rows),
+        rows=tuple(_row_with_balance(connection, row, on) for row in rows),
     )
 
 
-def _row_with_balance(connection: sqlite3.Connection, row: sqlite3.Row) -> Departure:
+def _row_with_balance(connection: sqlite3.Connection, row: sqlite3.Row, on: date) -> Departure:
     """One departure with the money still open on the record it is leaving from."""
-    found = connection.execute(
-        """
-        SELECT COALESCE(SUM(i.total_cents - i.paid_cents), 0) AS owed,
-               COALESCE(SUM(i.total_cents), 0) AS invoiced
-          FROM invoices i
-         WHERE i.subject_kind = ? AND i.subject_id = ? AND i.status = 'issued'
-        """,
-        (text(row, "kind"), text(row, "reference")),
-    ).fetchone()
+    found = movements(
+        connection,
+        "SELECT coalesce(sum(outstanding),0) owed, coalesce(sum(total_cents),0) invoiced "
+        "FROM balances WHERE subject_kind=? AND subject_id=?",
+        through=on,
+        params=(text(row, "kind"), text(row, "reference")),
+    )[0]
     owed = int(found["owed"]) if found is not None else 0
     invoiced = int(found["invoiced"]) if found is not None else 0
     return Departure(

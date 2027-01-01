@@ -15,6 +15,7 @@ from datetime import date
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, opt_text, text
 
 
@@ -33,7 +34,7 @@ class WriteOff:
     @property
     def standing(self) -> Money:
         """What is still given up on: a reversed decision is no longer bad debt."""
-        return Money.zero() if self.reversed_on else self.amount
+        return Money.zero() if self.reversed_on and self.amount.cents > 0 else self.amount
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,24 +69,32 @@ class WriteOffReport:
 
 def build_write_off_report(connection: sqlite3.Connection, period: DateRange) -> WriteOffReport:
     """Every write-off recorded in the period, oldest first."""
-    rows = connection.execute(
+    rows = movements(
+        connection,
         """
-        SELECT w.id AS id, w.invoice_id AS invoice_id, w.amount_cents AS amount_cents,
-               w.reason AS reason, w.written_on AS written_on,
-               w.reversed_on AS reversed_on, w.reverse_reason AS reverse_reason,
-               i.number AS number, o.name AS owner_name
-          FROM write_offs w
-          JOIN invoices i ON i.id = w.invoice_id
-          JOIN owners o ON o.id = coalesce(
-                 (SELECT owner_id FROM contracts
-                   WHERE i.subject_kind = 'contract' AND id = i.subject_id),
-                 (SELECT owner_id FROM stays
-                   WHERE i.subject_kind = 'stay' AND id = i.subject_id))
-         WHERE w.written_on >= ? AND w.written_on < ?
-         ORDER BY w.written_on, w.id
+        , events AS (
+          SELECT w.invoice_id,w.reason,w.written_on,w.created_at,w.amount_cents,
+            CASE WHEN w.reversed_on<after_last THEN w.reversed_on END AS reversed_on,
+            CASE WHEN w.reversed_on<after_last THEN w.reverse_reason END AS reverse_reason,
+            coalesce(w.origin_id,w.id) id
+          FROM write_offs w CROSS JOIN boundaries
+          WHERE w.written_on>=first_day AND w.written_on<after_last
+          UNION ALL
+          SELECT invoice_id,reason,reversed_on,created_at,-amount_cents,
+                 reversed_on,reverse_reason,id
+          FROM write_offs CROSS JOIN boundaries
+          WHERE written_on<first_day AND reversed_on>=first_day AND reversed_on<after_last
+        )
+        SELECT min(w.id) id,w.invoice_id,sum(w.amount_cents) amount_cents,
+               w.reason,w.written_on,w.reversed_on,w.reverse_reason,
+               i.number AS number,o.name AS owner_name
+          FROM events w JOIN invoices i ON i.id=w.invoice_id
+          JOIN owners o ON o.id=json_extract(i.terms,'$.owner')
+         GROUP BY w.invoice_id,w.created_at,w.reason,w.written_on,w.reversed_on,w.reverse_reason
+         ORDER BY w.written_on,id
         """,
-        (period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+        period,
+    )
     return WriteOffReport(
         period=period,
         rows=tuple(

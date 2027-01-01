@@ -18,12 +18,14 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from sliphaven.clock import Clock
+from sliphaven.domain.dials import DuplicateReading
 from sliphaven.domain.importing.csv_files import parse_day, read_rows
 from sliphaven.domain.importing.result import ImportResult, RowFailure
 from sliphaven.domain.importing.runner import run_import
-from sliphaven.errors import ConflictError, NotFoundError, SliphavenError, ValidationError
+from sliphaven.errors import NotFoundError, SliphavenError, ValidationError
+from sliphaven.periods import DateRange
 from sliphaven.spec.entities import Contract, Stay
-from sliphaven.spec.enums import ContractStatus, StayStatus
+from sliphaven.spec.enums import StayStatus
 from sliphaven.store.repositories.berths import BerthRepository
 from sliphaven.store.repositories.contracts import ContractRepository
 from sliphaven.store.repositories.meters import MeterRepository
@@ -32,7 +34,6 @@ from sliphaven.store.repositories.stays import StayRepository
 COLUMNS = ("berth", "date", "kwh")
 MILLI = Decimal(1000)
 FINEST = Decimal("0.001")
-OCCUPYING = (ContractStatus.ACTIVE, ContractStatus.SUSPENDED)
 STAYING = (StayStatus.PLANNED, StayStatus.CHECKED_IN)
 
 
@@ -95,11 +96,11 @@ def import_readings(
 
 def _load(connection: sqlite3.Connection, clock: Clock) -> BerthBook:
     berths = BerthRepository(connection, clock).list_all()
-    contracts = ContractRepository(connection, clock).list_all()
+    contracts = ContractRepository(connection, clock).for_billing(DateRange(date.min, date.max))
     stays = StayRepository(connection, clock).list_all()
     return BerthBook(
         berth_ids={berth.code.casefold(): berth.id for berth in berths},
-        contracts=tuple(item for item in contracts if item.status in OCCUPYING),
+        contracts=tuple(contracts),
         stays=tuple(item for item in stays if item.status in STAYING),
     )
 
@@ -116,7 +117,7 @@ def _apply_rows(
     for row in read_rows(path, COLUMNS):
         try:
             created.append(_record_one(meters, book, row.values, actor))
-        except ConflictError:
+        except DuplicateReading:
             skipped += 1
         except SliphavenError as error:
             failures.append(RowFailure(line=row.line, reason=error.message, code=error.code))

@@ -198,8 +198,9 @@ def test_an_owner_account_carries_the_balance_forward(cli_yard: dict[str, object
         ["report", "account", "A. Fisher", "--from", "2026-06-01", "--to", "2026-12-31"],
         db=db,
     )[1]
-    assert later["charged_cents"] == 124000
-    assert later["opening_cents"] == -30000
+    # Both the May bill and the May payment precede June.
+    assert later["charged_cents"] == 0
+    assert later["opening_cents"] == 94000
     assert later["closing_cents"] == 94000
 
 
@@ -324,7 +325,8 @@ def test_one_owner_can_be_read_month_by_month(cli_yard: dict[str, object]) -> No
     payload = invoke_json(["report", "owner-trend", "A. Fisher", "--months", "3"], db=db)[1]
     assert [row["month"] for row in payload["months"]] == ["2026-10", "2026-11", "2026-12"]
     last = payload["months"][-1]
-    assert last["charged_cents"] == 124000
+    assert last["charged_cents"] == 0
+    assert last["opening_cents"] == 124000
     assert last["closing_cents"] == 124000
 
 

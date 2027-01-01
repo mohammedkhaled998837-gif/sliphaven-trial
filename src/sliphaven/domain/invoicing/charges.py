@@ -51,6 +51,25 @@ class AddedCharge:
     on: date
 
 
+def _last_reversal(connection: sqlite3.Connection, invoice: Invoice) -> date | None:
+    """A replacement belongs on or after the day the old entry was taken off."""
+    row = connection.execute(
+        "SELECT max(day) FROM ("
+        " SELECT issued_on AS day FROM credit_notes WHERE invoice_id=? AND charge_reversal=1"
+        " UNION ALL SELECT ? WHERE EXISTS (SELECT 1 FROM invoices WHERE subject_id=? "
+        " AND subject_kind=? AND period_start=? AND status='void' "
+        "AND nullif(issued_on,'') IS NOT NULL))",
+        (
+            invoice.id,
+            invoice.issued_on.isoformat() if invoice.issued_on else None,
+            invoice.subject_id,
+            invoice.subject_kind,
+            invoice.period.start.isoformat(),
+        ),
+    ).fetchone()
+    return date.fromisoformat(row[0]) if row[0] else None
+
+
 def add_charge(
     connection: sqlite3.Connection,
     clock: Clock,
@@ -61,6 +80,7 @@ def add_charge(
     amount: Money,
     on: date,
     actor: str,
+    metered: int | None = None,
 ) -> AddedCharge:
     """Put one manual charge on an issued invoice, and post it to its revenue."""
     if kind not in MANUAL_KINDS:
@@ -87,6 +107,13 @@ def add_charge(
                 invoice=invoice.number,
                 status=invoice.status.value,
             )
+        earliest = _last_reversal(connection, invoice) if metered is None else None
+        if earliest and on < earliest:
+            raise ConflictError(
+                f"replacement cannot precede {earliest}. Use invoice charge --invoice "
+                f'{invoice.number} --kind {kind.value} --description "{clean}" '
+                f"--amount {amount} --on {earliest}"
+            )
         if invoice.disputed:
             raise ConflictError(
                 "that invoice is disputed; settle the dispute before adding to it",
@@ -94,13 +121,20 @@ def add_charge(
                 reason=invoice.dispute_reason,
             )
         updated = invoices.add_charge_line(
-            invoice.id, kind=kind, description=clean, amount=amount, actor=actor
+            invoice.id,
+            kind=kind,
+            description=clean,
+            amount=amount,
+            actor=actor,
+            on=on,
+            metered=metered,
         )
         LedgerRepository(connection, clock).post(
             (
                 LedgerEntryInput(Account.RECEIVABLE, debit=amount),
                 LedgerEntryInput(REVENUE_BY_KIND[kind], credit=amount),
             ),
+            on=on,
             memo=f"{kind.value} charge on invoice {invoice.number}: {clean}",
         )
     return AddedCharge(invoice=updated, kind=kind, description=clean, amount=amount, on=on)
@@ -154,6 +188,7 @@ def reverse_charge(
             invoice_id=invoice.id,
             amount=amount,
             reason=f"charge reversed: {clean}",
+            charge_reversal=True,
             issued_on=on,
             actor=actor,
         )

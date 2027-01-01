@@ -9,21 +9,19 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sliphaven.domain.reports.series import labelled_months
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, opt_text
 
-_SETTLED = (
-    "SELECT i.id AS invoice_id, i.issued_on, i.total_cents, "
-    "       i.paid_cents + i.credited_cents + i.written_off_cents AS settled_cents, "
-    "       (SELECT max(p.received_on) FROM payments p WHERE p.invoice_id = i.id) AS last_paid_on "
-    "FROM invoices i "
-    "WHERE i.status = 'issued' AND i.issued_on >= ? AND i.issued_on < ?"
-)
+_SETTLED = """
+ SELECT id AS invoice_id,issued_on,total_cents,total_cents-outstanding settled_cents,last_paid_on
+ FROM balances WHERE issued_on>=? AND issued_on<? AND total_cents>0
+ """
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,9 +61,12 @@ class SpeedReport:
 
 
 def _month_speed(connection: sqlite3.Connection, label: str, window: DateRange) -> SpeedMonth:
-    rows = connection.execute(
-        _SETTLED, (window.start.isoformat(), window.end.isoformat())
-    ).fetchall()
+    rows = movements(
+        connection,
+        _SETTLED,
+        through=window.end - timedelta(days=1),
+        params=(window.start.isoformat(), window.end.isoformat()),
+    )
     settled = 0
     days = 0
     unpaid = Money.zero()

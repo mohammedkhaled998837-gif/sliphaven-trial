@@ -85,18 +85,20 @@ def test_a_water_correction_needs_a_reason(cli_yard: dict[str, object]) -> None:
     assert "reason" in errors
 
 
-def test_a_water_reading_cannot_be_corrected_twice(cli_yard: dict[str, object]) -> None:
+def test_water_can_be_corrected_twice(cli_yard: dict[str, object]) -> None:
     _stay, reading = _stay_and_reading(cli_yard)
     ok(
         ["water", "correct", reading, "--litres", "600", "--reason", "a digit was keyed out"],
         db=cli_yard["db"],  # type: ignore[arg-type]
     )
-    status, _out, errors = invoke_streams(
+    status, payload = invoke_json(
         ["water", "correct", reading, "--litres", "500", "--reason", "a digit was keyed out"],
         db=cli_yard["db"],  # type: ignore[arg-type]
     )
-    assert status == 1
-    assert "already been corrected" in errors
+    assert status == 0
+    assert payload["was_litres"] == 600
+    assert payload["now_litres"] == 500
+    assert payload["difference_litres"] == -100
 
 
 def test_a_correction_between_two_readings_has_to_keep_the_meter_counting_up(

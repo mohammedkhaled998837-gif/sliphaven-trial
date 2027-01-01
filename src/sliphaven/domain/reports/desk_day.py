@@ -15,7 +15,6 @@ from sliphaven.clock import Clock
 from sliphaven.domain.reports.deposits import deposits_held
 from sliphaven.domain.reports.disputes import build_dispute_report
 from sliphaven.domain.reports.takings import build_takings
-from sliphaven.domain.reports.writeoffs import build_write_off_report
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
 
@@ -27,6 +26,10 @@ class DeskDay:
     day: date
     taken: dict[str, Money] = field(default_factory=dict)
     payments: int = 0
+    billed: Money = field(default_factory=Money.zero)
+    voided: Money = field(default_factory=Money.zero)
+    credited: Money = field(default_factory=Money.zero)
+    reversed_payments: Money = field(default_factory=Money.zero)
     deposits_moved: Money = field(default_factory=Money.zero)
     given_back: Money = field(default_factory=Money.zero)
     given_up: Money = field(default_factory=Money.zero)
@@ -42,6 +45,10 @@ class DeskDay:
         """Whether nothing at all happened, which is a fact worth stating plainly."""
         return (
             self.payments == 0
+            and self.billed.is_zero
+            and self.voided.is_zero
+            and self.credited.is_zero
+            and self.reversed_payments.is_zero
             and self.deposits_moved.is_zero
             and self.given_back.is_zero
             and self.given_up.is_zero
@@ -57,23 +64,33 @@ def build_desk_day(connection: sqlite3.Connection, clock: Clock, *, day: date) -
     """
     window = DateRange(day, date.fromordinal(day.toordinal() + 1))
     takings = build_takings(connection, window)
-    refunded = connection.execute(
-        "SELECT coalesce(sum(amount_cents), 0) AS total FROM refunds WHERE refunded_on = ?",
-        (day.isoformat(),),
-    ).fetchone()
-    moved = connection.execute(
-        "SELECT coalesce(sum(amount_cents), 0) AS total FROM deposits WHERE moved_on = ?",
-        (day.isoformat(),),
-    ).fetchone()
-    write_offs = build_write_off_report(connection, window)
+    from sliphaven.store.money_days import movements
+
+    totals = movements(
+        connection,
+        """
+        SELECT coalesce(sum(amount_cents) FILTER (WHERE event<>'void'),0) billed,
+               coalesce(-sum(amount_cents) FILTER (WHERE event='void'),0) voided,
+               coalesce(sum(credited),0) credited,
+               coalesce(-sum(paid) FILTER (WHERE event='refund'),0) refunded,
+               coalesce(sum(written),0) written,
+               (SELECT coalesce(sum(amount_cents),0) FROM deposit_moves) deposited
+        FROM movements
+    """,
+        window,
+    )[0]
     disputes = build_dispute_report(connection, window)
     return DeskDay(
         day=day,
         taken=dict(takings.by_method()),
         payments=takings.count,
-        deposits_moved=Money(int(moved["total"]) if moved is not None else 0),
-        given_back=Money(int(refunded["total"]) if refunded is not None else 0),
-        given_up=write_offs.total,
+        deposits_moved=Money(totals["deposited"]),
+        given_back=Money(totals["refunded"]),
+        given_up=Money(totals["written"]),
+        billed=Money(totals["billed"]),
+        credited=Money(totals["credited"]),
+        voided=Money(totals["voided"]),
+        reversed_payments=takings.reversed_total,
         disputes_raised=sum(1 for row in disputes.rows if row.raised_on == day),
-        deposits_still_held=Money.sum(entry.held for entry in deposits_held(connection)),
+        deposits_still_held=Money.sum(entry.held for entry in deposits_held(connection, on=day)),
     )

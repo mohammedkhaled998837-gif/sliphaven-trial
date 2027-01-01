@@ -9,6 +9,7 @@ import click
 
 from sliphaven.cli.cmd_store import _item_payload
 from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.store import UNIT_STEP
 from sliphaven.domain.store_orders import (
     OrderLineInput,
@@ -256,7 +257,7 @@ def order_list(context: AppContext, open_only: bool) -> None:
 
 @order.command("receive")
 @click.argument("order_id")
-@click.option("--on", "received_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "received_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="The delivery note, in a line.")
 @click.option(
     "--line",

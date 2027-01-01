@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from sliphaven.domain.reports.deposits import deposits_held
 from sliphaven.money import Money
+from sliphaven.store.money_days import movements
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,18 +62,10 @@ class ExposureReport:
         return Money.sum(row.owed - row.held for row in self.rows if row.exposed)
 
 
-_OWED = (
-    "SELECT o.id AS owner_id, o.name AS owner_name, "
-    "       coalesce(sum(i.total_cents - i.paid_cents - i.credited_cents "
-    "                    - i.written_off_cents), 0) AS owed "
-    "FROM owners o "
-    "LEFT JOIN contracts c ON c.owner_id = o.id "
-    "LEFT JOIN stays s ON s.owner_id = o.id "
-    "LEFT JOIN invoices i ON i.status = 'issued' "
-    "  AND ((i.subject_kind = 'contract' AND i.subject_id = c.id) "
-    "    OR (i.subject_kind = 'stay' AND i.subject_id = s.id)) "
-    "GROUP BY o.id, o.name"
-)
+_OWED = """
+ SELECT o.id owner_id, o.name owner_name, coalesce(sum(i.outstanding),0) owed
+ FROM owners o LEFT JOIN balances i ON i.owner_id=o.id GROUP BY o.id
+"""
 
 
 def build_exposure_report(connection: sqlite3.Connection) -> ExposureReport:
@@ -83,7 +76,7 @@ def build_exposure_report(connection: sqlite3.Connection) -> ExposureReport:
         held[deposit.owner_id] = held.get(deposit.owner_id, Money.zero()) + deposit.held
         names[deposit.owner_id] = deposit.owner_name
     rows: list[OwnerExposure] = []
-    for row in connection.execute(_OWED).fetchall():
+    for row in movements(connection, _OWED):
         owner_id = str(row["owner_id"])
         rows.append(
             OwnerExposure(

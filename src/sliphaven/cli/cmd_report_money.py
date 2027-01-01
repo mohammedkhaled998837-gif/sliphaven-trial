@@ -141,9 +141,15 @@ def power(context: AppContext, month: str | None, start: date | None, end: date 
             else ""
         ),
     )
+    from sliphaven.domain.dials import vacant_usage
+
+    vacant = vacant_usage(context.connection, "meter", period.start, period.end)
+    if vacant:
+        body += f"\nUnoccupied usage {vacant / 1000:g} kWh, billed to nobody"
     context.emit(
         {
             "period": str(period),
+            "vacant_kwh_milli": vacant,
             "metered_kwh_milli": report.metered_kwh_milli,
             "billed_kwh_milli": report.billed_kwh_milli,
             "included_kwh_milli": report.included_kwh_milli,

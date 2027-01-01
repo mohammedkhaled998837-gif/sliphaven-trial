@@ -36,6 +36,12 @@ class AppContext:
             opened = connect(self.settings.db_path)
             apply_migrations(opened, clock=self.clock)
             self._connection = opened
+            for row in opened.execute("SELECT DISTINCT reference,event FROM undated_money"):
+                click.echo(
+                    f"Unknown day for {row['event']} {row['reference']}. "
+                    "Excluded from dated reports. Check the original audit trail.",
+                    err=True,
+                )
         return self._connection
 
     @property

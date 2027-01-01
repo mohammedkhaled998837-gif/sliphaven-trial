@@ -12,11 +12,12 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from sliphaven.clock import Clock
+from sliphaven.domain.dials import DuplicateReading
 from sliphaven.domain.importing.csv_files import parse_day, read_rows
 from sliphaven.domain.importing.readings import BerthBook, _load
 from sliphaven.domain.importing.result import ImportResult, RowFailure
 from sliphaven.domain.importing.runner import run_import
-from sliphaven.errors import ConflictError, SliphavenError, ValidationError
+from sliphaven.errors import SliphavenError, ValidationError
 from sliphaven.store.repositories.water import WaterReadingRepository
 
 COLUMNS = ("berth", "date", "litres")
@@ -64,7 +65,7 @@ def _apply_rows(
                 stay_id=stay_id,
                 actor=actor,
             )
-        except ConflictError:
+        except DuplicateReading:
             skipped += 1
         except SliphavenError as error:
             failures.append(RowFailure(line=row.line, reason=error.message, code=error.code))

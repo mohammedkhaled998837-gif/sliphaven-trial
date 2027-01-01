@@ -157,12 +157,15 @@ def test_a_settled_invoice_is_not_written_off_again(yard) -> None:
     )
 
 
-def test_the_command_reports_what_it_did_and_what_it_left(cli_yard: dict[str, object]) -> None:
+def test_the_command_reports_what_it_did_and_what_it_left(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     from tests.cli_yard import billed_contract
 
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     reference = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]["number"]
+    desk_day(date(2027, 6, 1))
     payload = invoke_json(
         [
             "invoice",

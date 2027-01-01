@@ -138,8 +138,8 @@ def test_the_command_prints_a_column_per_method_and_a_total(cli_yard: dict[str, 
     assert "2 payment(s)" in body
 
 
-def test_money_taken_back_is_off_the_day_it_was_counted(yard) -> None:
-    """The drawer counted the cheque the day it arrived, so the correction lands on that day."""
+def test_money_taken_back_lands_on_the_reversal_day(yard) -> None:
+    """The drawer counted the cheque the day it arrived, the reversal belongs to July."""
     connection, clock, invoice_id = yard
     _pay(connection, clock, invoice_id, "200.00", method="cheque", on=date(2026, 6, 2))
     payments = PaymentRepository(connection, clock)
@@ -147,7 +147,11 @@ def test_money_taken_back_is_off_the_day_it_was_counted(yard) -> None:
     payments.reverse(first.id, on=date(2026, 7, 2), reason="the cheque bounced", actor="ops")
     found = build_takings(connection, WINDOW)
     assert found.total == Money.parse("200.00")
+    assert found.reversed_total.is_zero
+    assert found.net == Money.parse("200.00")
+    assert found.rows[0].net == Money.parse("200.00")
+    found = build_takings(connection, DateRange(date(2026, 7, 1), date(2026, 8, 1)))
     assert found.reversed_total == Money.parse("200.00")
-    assert found.net == Money.zero()
+    assert found.net == Money.parse("-200.00")
     assert found.reversed_by_method() == {"cheque": Money.parse("200.00")}
-    assert found.rows[0].net == Money.zero()
+    assert found.rows[0].net == Money.parse("-200.00")

@@ -252,10 +252,13 @@ class FuelMovementRepository(Audited):
         return [_to_movement(row) for row in rows]
 
     def between(self, start: date, end: date) -> list[FuelMovement]:
-        rows = self._rows(
-            f"SELECT {_MOVE_COLUMNS} FROM fuel_movements WHERE moved_on >= ? AND moved_on < ?"
-            " ORDER BY moved_on, created_at",
-            (start.isoformat(), end.isoformat()),
+        from sliphaven.periods import DateRange
+        from sliphaven.store.money_days import movements
+
+        rows = movements(
+            self._connection,
+            "SELECT * FROM fuel_moves ORDER BY moved_on, created_at",
+            DateRange(start, end),
         )
         return [_to_movement(row) for row in rows]
 

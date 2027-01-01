@@ -63,22 +63,15 @@ class BerthHistory:
         return tuple(seen)
 
 
-_HISTORY = (
-    "SELECT c.id AS contract_id, c.season, c.start_date, c.end_date, "
-    "       o.name AS owner_name, v.name AS vessel_name, "
-    "       coalesce(sum(CASE WHEN i.status = 'issued' THEN i.total_cents END), 0) AS billed, "
-    "       coalesce(sum(CASE WHEN i.status = 'issued' THEN i.paid_cents + i.credited_cents "
-    "                    END), 0) AS settled, "
-    "       coalesce(sum(CASE WHEN i.status = 'issued' THEN i.total_cents - i.paid_cents "
-    "                    - i.credited_cents - i.written_off_cents END), 0) AS outstanding "
-    "FROM contracts c "
-    "JOIN owners o ON o.id = c.owner_id "
-    "JOIN vessels v ON v.id = c.vessel_id "
-    "LEFT JOIN invoices i ON i.subject_kind = 'contract' AND i.subject_id = c.id "
-    "WHERE c.berth_id = ? "
-    "GROUP BY c.id, c.season, c.start_date, c.end_date, o.name, v.name "
-    "ORDER BY c.start_date"
-)
+_HISTORY = """
+ SELECT c.id AS contract_id,c.season,c.start_date,c.end_date,o.name owner_name,v.name vessel_name,
+        coalesce(sum(i.total_cents),0) billed,
+        coalesce(sum(i.paid_cents+i.credited_cents),0) settled,
+        coalesce(sum(i.outstanding),0) outstanding
+ FROM contracts c JOIN owners o ON c.owner_id=o.id JOIN vessels v ON v.id=c.vessel_id
+ LEFT JOIN balances i ON i.subject_kind='contract' AND i.subject_id=c.id
+ WHERE c.berth_id=? GROUP BY c.id ORDER BY c.start_date
+"""
 
 
 def build_berth_history(
@@ -86,7 +79,9 @@ def build_berth_history(
 ) -> BerthHistory:
     """Every contract that has sat on a berth, oldest first, with its money."""
     berth = BerthRepository(connection, clock).get(berth_id)
-    rows = connection.execute(_HISTORY, (berth.id,)).fetchall()
+    from sliphaven.store.money_days import movements
+
+    rows = movements(connection, _HISTORY, params=(berth.id,))
     return BerthHistory(
         berth=berth,
         seasons=tuple(

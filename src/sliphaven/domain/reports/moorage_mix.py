@@ -14,14 +14,17 @@ from decimal import Decimal
 from sliphaven.domain.reports.series import labelled_months
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 _MIX = (
-    "SELECT substr(i.period_start, 1, 7) AS month, "
-    "       sum(CASE WHEN i.subject_kind = 'contract' THEN l.amount_cents ELSE 0 END) AS seasonal, "
-    "       sum(CASE WHEN i.subject_kind = 'stay' THEN l.amount_cents ELSE 0 END) AS transient "
-    "FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id "
-    "WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ? "
+    "SELECT substr(l.day, 1, 7) AS month, "
+    "       sum(CASE WHEN l.subject_kind = 'contract'"
+    " THEN (l.amount_cents-l.credited) ELSE 0 END) AS seasonal, "
+    "       sum(CASE WHEN l.subject_kind = 'stay'"
+    " THEN (l.amount_cents-l.credited) ELSE 0 END) AS transient "
+    "FROM movements l "
+    "WHERE l.kind IS NOT NULL "
     "GROUP BY month ORDER BY month"
 )
 
@@ -77,13 +80,14 @@ def build_mix_report(
             Money(integer(row, "seasonal")),
             Money(integer(row, "transient")),
         )
-        for row in connection.execute(
+        for row in movements(
+            connection,
             _MIX,
-            (
-                labelled_months(months, ending=ending)[0][1].start.isoformat(),
-                labelled_months(months, ending=ending)[-1][1].end.isoformat(),
+            DateRange(
+                labelled_months(months, ending=ending)[0][1].start,
+                labelled_months(months, ending=ending)[-1][1].end,
             ),
-        ).fetchall()
+        )
     }
     return MixReport(
         months=tuple(

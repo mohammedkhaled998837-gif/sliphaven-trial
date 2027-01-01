@@ -8,15 +8,14 @@ description here and the rules are written once.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
 
 from sliphaven.clock import Clock
 from sliphaven.errors import ConflictError, RuleViolation
 from sliphaven.money import Money
-from sliphaven.periods import month_bounds
 from sliphaven.spec.entities import MeterReading, WaterReading
 from sliphaven.spec.enums import ChargeKind
 
@@ -38,44 +37,37 @@ class ReadingSpec:
     line_kind: ChargeKind
     action: str
     unit: str
-    before_sql: str
-    after_sql: str
     taken_sql: str
     corrected_sql: str
     report_sql: str
 
 
-_POWER_NEIGHBOURS = (
-    "SELECT kwh_milli AS amount, read_on FROM meter_readings WHERE berth_id = ?"
-    " AND contract_id IS ? AND stay_id IS ? AND read_on "
-)
-
 _POWER_REPORT = """
-    SELECT m.id AS id, m.read_on AS read_on, m.corrected_on AS corrected_on,
-           m.kwh_milli AS now, m.previous_kwh_milli AS was,
-           m.correct_reason AS correct_reason, m.rebill_cents AS rebill_cents,
+    SELECT m.id AS id, m.read_on AS read_on, h.corrected_on AS corrected_on,
+           h.now AS now, h.was AS was,
+           h.actor AS actor,h.reason AS correct_reason, h.rebill_cents AS rebill_cents,
            b.code AS berth_code, c.season AS contract_season, v.name AS vessel_name
-      FROM meter_readings m
+      FROM meter_readings m JOIN reading_changes h ON h.id=m.id
       JOIN berths b ON b.id = m.berth_id
       LEFT JOIN contracts c ON c.id = m.contract_id
       LEFT JOIN stays s ON s.id = m.stay_id
       LEFT JOIN vessels v ON v.id = s.vessel_id
-     WHERE m.corrected_on IS NOT NULL AND m.corrected_on >= ? AND m.corrected_on < ?
-     ORDER BY m.corrected_on, m.id
+     WHERE h.corrected_on IS NOT NULL AND h.corrected_on >= ? AND h.corrected_on < ?
+     ORDER BY h.corrected_on, h.seq
 """
 
 _WATER_REPORT = """
-    SELECT m.id AS id, m.read_on AS read_on, m.corrected_on AS corrected_on,
-           m.litres AS now, m.previous_litres AS was,
-           m.correct_reason AS correct_reason, m.rebill_cents AS rebill_cents,
+    SELECT m.id AS id, m.read_on AS read_on, h.corrected_on AS corrected_on,
+           h.now AS now, h.was AS was,
+           h.actor AS actor,h.reason AS correct_reason, h.rebill_cents AS rebill_cents,
            b.code AS berth_code, c.season AS contract_season, v.name AS vessel_name
-      FROM water_readings m
+      FROM water_readings m JOIN reading_changes h ON h.id=m.id
       JOIN berths b ON b.id = m.berth_id
       LEFT JOIN contracts c ON c.id = m.contract_id
       LEFT JOIN stays s ON s.id = m.stay_id
       LEFT JOIN vessels v ON v.id = s.vessel_id
-     WHERE m.corrected_on IS NOT NULL AND m.corrected_on >= ? AND m.corrected_on < ?
-     ORDER BY m.corrected_on, m.id
+     WHERE h.corrected_on IS NOT NULL AND h.corrected_on >= ? AND h.corrected_on < ?
+     ORDER BY h.corrected_on, h.seq
 """
 
 POWER = ReadingSpec(
@@ -86,11 +78,10 @@ POWER = ReadingSpec(
     line_kind=ChargeKind.POWER,
     action="meter",
     unit="kWh",
-    before_sql=_POWER_NEIGHBOURS + "< ? ORDER BY read_on DESC LIMIT 1",
-    after_sql=_POWER_NEIGHBOURS + "> ? ORDER BY read_on LIMIT 1",
     taken_sql="SELECT count(*) FROM meter_readings WHERE read_on >= ? AND read_on < ?",
     corrected_sql=(
-        "SELECT count(*) FROM meter_readings WHERE corrected_on >= ? AND corrected_on < ?"
+        "SELECT count(*) FROM reading_changes WHERE action='meter.correct'"
+        " AND corrected_on >= ? AND corrected_on < ?"
     ),
     report_sql=_POWER_REPORT,
 )
@@ -102,17 +93,10 @@ WATER = ReadingSpec(
     line_kind=ChargeKind.WATER,
     action="water",
     unit="litres",
-    before_sql=(
-        "SELECT litres AS amount, read_on FROM water_readings WHERE berth_id = ?"
-        " AND contract_id IS ? AND stay_id IS ? AND read_on < ? ORDER BY read_on DESC LIMIT 1"
-    ),
-    after_sql=(
-        "SELECT litres AS amount, read_on FROM water_readings WHERE berth_id = ?"
-        " AND contract_id IS ? AND stay_id IS ? AND read_on > ? ORDER BY read_on LIMIT 1"
-    ),
     taken_sql="SELECT count(*) FROM water_readings WHERE read_on >= ? AND read_on < ?",
     corrected_sql=(
-        "SELECT count(*) FROM water_readings WHERE corrected_on >= ? AND corrected_on < ?"
+        "SELECT count(*) FROM reading_changes WHERE action='water.correct'"
+        " AND corrected_on >= ? AND corrected_on < ?"
     ),
     report_sql=_WATER_REPORT,
 )
@@ -145,89 +129,50 @@ def check_day(on: date, clock: Clock) -> None:
         raise ValidationError("a correction cannot be dated after today", given=on.isoformat())
 
 
-def neighbour(
-    connection: sqlite3.Connection,
-    spec: ReadingSpec,
-    *,
-    berth_id: str,
-    contract_id: str | None,
-    stay_id: str | None,
-    read_on: date,
-    before: bool,
-) -> sqlite3.Row | None:
-    """The reading on the same meter either side of one day, or nothing when there is none."""
-    statement = spec.before_sql if before else spec.after_sql
-    found: sqlite3.Row | None = connection.execute(
-        statement, (berth_id, contract_id, stay_id, read_on.isoformat())
-    ).fetchone()
-    return found
+def _price(row: sqlite3.Row, spec: ReadingSpec, units: int) -> tuple[int, int]:
+    """Use the same block boundaries and cent rounding as the first run."""
+    from sliphaven.domain.pricing.power import bill_power
+    from sliphaven.domain.pricing.water import bill_water
+    from sliphaven.spec.entities import PowerTier
 
-
-def check_ladder(
-    spec: ReadingSpec,
-    given: int,
-    *,
-    before: sqlite3.Row | None,
-    after: sqlite3.Row | None,
-) -> None:
-    """A meter counts up, so a figure outside its neighbours is a second typo."""
-    if before is not None and int(before["amount"]) > given:
-        raise ConflictError(
-            "a reading cannot be lower than the one before it",
-            given=given,
-            previous=int(before["amount"]),
-            previous_read_on=str(before["read_on"]),
-        )
-    if after is not None and int(after["amount"]) < given:
-        raise ConflictError(
-            "a reading cannot be higher than the one after it",
-            given=given,
-            following=int(after["amount"]),
-            following_read_on=str(after["read_on"]),
-        )
-
-
-def billed_invoice(connection: sqlite3.Connection, reading: AnyReading) -> tuple[str, str] | None:
-    """The issued invoice covering the reading's month, when one has already gone out."""
-    window = month_bounds(reading.read_on.year, reading.read_on.month)
-    subject = (
-        ("contract", reading.contract_id)
-        if reading.contract_id is not None
-        else ("stay", reading.stay_id)
-    )
-    row = connection.execute(
-        "SELECT number FROM invoices WHERE subject_kind = ? AND subject_id = ?"
-        " AND period_start = ? AND status = 'issued'",
-        (subject[0], subject[1], window.start.isoformat()),
-    ).fetchone()
-    return None if row is None else (str(row[0]), window.start.isoformat())
-
-
-def _charged(connection: sqlite3.Connection, invoice_id: str, spec: ReadingSpec) -> tuple[int, int]:
-    """What the invoice charged for this meter's kind: the quantity and the money."""
-    row = connection.execute(
-        "SELECT coalesce(sum(quantity_milli), 0) AS quantity,"
-        " coalesce(sum(amount_cents), 0) AS amount FROM invoice_lines"
-        " WHERE invoice_id = ? AND kind = ?",
-        (invoice_id, spec.line_kind.value),
-    ).fetchone()
-    if row is None:
-        return (0, 0)
-    return (int(row[0]), int(row[1]))
+    terms = json.loads(row["terms"])
+    if spec is WATER:
+        amount = bill_water(units, terms["water"])
+        if amount.is_zero and row["subject_kind"] == "stay":
+            nights = (
+                date.fromisoformat(row["period_end"]) - date.fromisoformat(row["period_start"])
+            ).days
+            return nights * int(terms["night"]), 0
+        return amount.cents, units if terms["water"] else 0
+    tiers = [
+        PowerTier(plan_id=terms["plan"], ordinal=n, up_to_kwh_milli=end, cents_per_kwh=rate)
+        for n, end, rate in terms["tiers"]
+    ]
+    if not tiers:
+        return 0, 0
+    bill = bill_power(units, tiers, included_kwh_milli=terms["included"])
+    return bill.total.cents, sum(part.kwh_milli for part in bill.slices)
 
 
 def rebill_cents(
     connection: sqlite3.Connection, invoice_id: str, spec: ReadingSpec, moved: int
-) -> int:
-    """What a change in consumption is worth at the rate the invoice already charged."""
-    quantity, amount = _charged(connection, invoice_id, spec)
-    if quantity <= 0:
-        raise RuleViolation(
-            f"that invoice charged no metered {spec.unit}, so there is nothing to rebill",
-            invoice=invoice_id,
-        )
-    moved_money = Decimal(moved) * Decimal(amount) / Decimal(quantity)
-    return int(moved_money.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+) -> tuple[int, int]:
+    """Reprice all readings. Exclude unrelated manual lines and general credits."""
+    row = connection.execute("SELECT * FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+    consumed = connection.execute(
+        "SELECT sum(used) FROM dial_intervals WHERE utility=? "
+        "AND coalesce(contract_id,stay_id)=? AND read_on>=? AND read_on<?",
+        (spec.action, row["subject_id"], row["period_start"], row["period_end"]),
+    ).fetchone()[0]
+    total, quantity = _price(row, spec, int(consumed or 0) + moved)
+    prior = connection.execute(
+        "SELECT coalesce(sum(amount_cents-credited),0),coalesce(sum(quantity_milli),0)"
+        " FROM money_movements WHERE invoice_id=? AND kind=?"
+        " AND (event IN ('bill','meter') OR (event='credit' AND id IN "
+        "(SELECT id FROM credit_notes WHERE revenue_kind IS NOT NULL)))",
+        (invoice_id, spec.line_kind.value),
+    ).fetchone()
+    return total - int(prior[0]), abs(quantity - int(prior[1]))
 
 
 def adjust_invoice(
@@ -236,6 +181,7 @@ def adjust_invoice(
     invoice_id: str,
     *,
     cents: int,
+    quantity: int,
     note: str,
     on: date,
     actor: str,
@@ -253,6 +199,7 @@ def adjust_invoice(
             kind=spec.line_kind,
             description=note,
             amount=Money(cents),
+            metered=quantity,
             on=on,
             actor=actor,
         )
@@ -260,6 +207,8 @@ def adjust_invoice(
     CreditNoteRepository(connection, clock).issue(
         invoice_id=invoice_id,
         amount=Money(-cents),
+        revenue_kind=spec.line_kind,
+        quantity_milli=quantity,
         reason=note,
         issued_on=on,
         actor=actor,
@@ -278,30 +227,130 @@ def move_the_bill(
     actor: str,
 ) -> int:
     """Adjust the invoice the reading was billed on and say what it moved by."""
-    row = connection.execute(
-        "SELECT id, total_cents, paid_cents, credited_cents, written_off_cents FROM invoices"
-        " WHERE number = ?",
-        (invoice_number,),
-    ).fetchone()
-    if row is None:
-        raise RuleViolation("that invoice is gone", invoice=invoice_number)
-    outstanding = int(row[1]) - int(row[2]) - int(row[3]) - int(row[4])
-    if outstanding <= 0:
-        raise RuleViolation(
-            "that invoice is settled, so the difference belongs to a refund",
-            invoice=invoice_number,
-        )
-    cents = rebill_cents(connection, str(row[0]), spec, moved)
+    from sliphaven.store.repositories.invoices import InvoiceRepository
+
+    row = connection.execute("SELECT id FROM invoices WHERE number=?", (invoice_number,)).fetchone()
+    invoice = InvoiceRepository(connection, clock).get(row[0])
+    cents, quantity = rebill_cents(connection, invoice.id, spec, moved)
+    steps = []
+    if invoice.disputed:
+        steps.append(f"disputed: invoice resolve {invoice_number} --note verified")
+    if cents < 0 and -cents > (invoice.outstanding + invoice.paid).cents:
+        if invoice.written_off.cents:
+            steps.append(
+                f"written off: invoice write-off {invoice_number} --reverse "
+                f"--amount {invoice.written_off} --reason correction"
+            )
+        if -cents > (invoice.total - invoice.credited).cents:
+            excess = Money(-cents) - (invoice.total - invoice.credited)
+            steps.append(
+                f"already credited: invoice show {invoice_number}. "
+                f"If the previous credit included this reduction, offset the overlap with "
+                f"invoice charge --invoice {invoice_number} --kind adjustment "
+                f'--amount {excess} --description "Offset previous credit"'
+            )
+    if steps:
+        raise RuleViolation("; ".join(steps) + f"; retry {spec.action} correct with --rebill")
     if cents == 0:
         return 0
     adjust_invoice(
         connection,
         clock,
-        str(row[0]),
+        invoice.id,
         cents=cents,
+        quantity=quantity,
         note=note,
         on=on,
         actor=actor,
         spec=spec,
     )
     return cents
+
+
+def correct_intervals(
+    connection: sqlite3.Connection,
+    clock: Clock,
+    reading: AnyReading,
+    spec: ReadingSpec,
+    value: int,
+    *,
+    on: date,
+    actor: str,
+    reason: str,
+    rebill: bool,
+    accept_legacy: bool,
+) -> dict[str, int]:
+    """One dial change adds to this interval and subtracts from the next, atomically."""
+    rows = connection.execute(
+        "SELECT p.*,i.number,i.id invoice_id,l.id legacy FROM dial_intervals p "
+        "LEFT JOIN invoices i ON i.subject_id=coalesce(p.contract_id,p.stay_id) "
+        "AND i.status='issued' AND i.period_start<=p.read_on AND i.period_end>p.read_on "
+        "LEFT JOIN legacy_dial_bills l ON l.id=i.id "
+        "WHERE p.id=? OR p.id=(SELECT next_id FROM dial_intervals WHERE id=? AND next_phase<>2) "
+        "ORDER BY p.read_on,p.phase",
+        (reading.id, reading.id),
+    ).fetchall()
+    if connection.execute(
+        "SELECT 1 FROM dial_swaps WHERE utility=? AND berth_id=? AND swapped_on=?",
+        (spec.action, reading.berth_id, reading.read_on.isoformat()),
+    ).fetchone():
+        raise ConflictError(
+            f"swap readings are fixed. Review {spec.action} swaps "
+            "and use invoice charge or invoice credit"
+        )
+    delta = value - quantity_of(reading, spec)
+    bills: dict[str, int] = {}
+    for row in rows:
+        change = delta if row["id"] == reading.id else -delta
+        number = row["number"]
+        if number:
+            if not rebill:
+                raise ConflictError(
+                    "that month is already billed; pass --rebill to move the invoice too",
+                    invoice=number,
+                )
+            if row["legacy"]:
+                reconcile_legacy(connection, row, spec, on, accept_legacy)
+            bills[number] = bills.get(number, 0) + change
+    return {
+        number: move_the_bill(
+            connection,
+            clock,
+            number,
+            spec=spec,
+            note=f"corrected {spec.action} reading of {reading.read_on.isoformat()}: {reason}",
+            moved=change,
+            on=on,
+            actor=actor,
+        )
+        for number, change in bills.items()
+    }
+
+
+def reconcile_legacy(
+    connection: sqlite3.Connection, row: sqlite3.Row, spec: ReadingSpec, on: date, accepted: bool
+) -> None:
+    """Retain old reports. Post the difference between summed dials and intervals once."""
+    gaps = connection.execute(
+        """
+        SELECT p.id,p.used-sum(j.used) delta FROM invoices i
+        JOIN dial_intervals p ON coalesce(p.contract_id,p.stay_id)=i.subject_id
+        AND p.read_on>=i.period_start AND p.read_on<i.period_end
+        JOIN usage_journal j ON j.id=p.id WHERE i.id=? AND p.utility=?
+        GROUP BY p.id HAVING delta<>0
+    """,
+        (row["invoice_id"], spec.action),
+    ).fetchall()
+    if not gaps:
+        return
+    if not accepted:
+        number = row["number"]
+        raise ConflictError(
+            f"{number} used the old sum of dial figures. "
+            "Repricing the whole period can also credit earlier double counting. "
+            f"Review invoice show {number} and retry with --rebill --accept-legacy"
+        )
+    connection.executemany(
+        "INSERT INTO dial_adjustments(id,day,delta,conversion) VALUES(?,?,?,1)",
+        [(gap["id"], on.isoformat(), gap["delta"]) for gap in gaps],
+    )

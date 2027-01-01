@@ -6,7 +6,8 @@ from datetime import date
 
 import click
 
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, table
+from sliphaven.cli.kit import AppContext, MoneyParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.fuel import (
     LITRE_STEP,
     charge_fuel_to_invoice,
@@ -161,7 +162,7 @@ def price(context: AppContext, tank_ref: str, cost: Money | None, pump_price: Mo
 @click.argument("tank_ref")
 @click.option("--litres", required=True, type=float)
 @click.option("--cost", default=None, type=MoneyParam(), help="What a litre cost this time.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="The delivery note, in a line.")
 @click.pass_obj
 def deliver(
@@ -201,7 +202,7 @@ def deliver(
 @click.option("--price", "pump_price", default=None, type=MoneyParam(), help="What it went for.")
 @click.option("--contract", "contract_ref", default=None)
 @click.option("--berth", "berth_ref", default=None)
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="What the sale was for.")
 @click.pass_obj
 def sell(
@@ -253,7 +254,7 @@ def sell(
 @fuel.command("dip")
 @click.argument("tank_ref")
 @click.option("--litres", required=True, type=float, help="What the dipstick says is in it.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="Who dipped it, and when.")
 @click.pass_obj
 def dip(
@@ -291,7 +292,7 @@ def dip(
 @click.argument("tank_ref")
 @click.option("--litres", required=True, type=float)
 @click.option("--reason", required=True, help="What happened to it.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def loss(
     context: AppContext, tank_ref: str, litres: float, reason: str, moved_on: date | None
@@ -355,7 +356,7 @@ def history(context: AppContext, tank_ref: str) -> None:
 @click.argument("tank_ref")
 @click.option("--litres", required=True, type=float)
 @click.option("--price", "pump_price", default=None, type=MoneyParam(), help="What it went for.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option("--note", default="", help="What the sale was for.")
 @click.pass_obj
 def charge_fuel(

@@ -50,9 +50,11 @@ def _turn_on(on: date) -> date:
     return following.start
 
 
-def _deposits_to_return(connection: sqlite3.Connection, turn_on: date) -> tuple[Money, int]:
+def _deposits_to_return(
+    connection: sqlite3.Connection, turn_on: date, on: date
+) -> tuple[Money, int]:
     """Deposits still held for contracts that ended before the turn."""
-    held = [row for row in deposits_held(connection) if row.ended_on is not None]
+    held = [row for row in deposits_held(connection, on=on) if row.ended_on is not None]
     returning = [row for row in held if (row.ended_on or turn_on) < turn_on]
     return Money.sum(row.held for row in returning), len(returning)
 
@@ -81,10 +83,11 @@ def _meters_unread(connection: sqlite3.Connection, on: date, turn_on: date) -> i
     """
     since = (turn_on - timedelta(days=31)).isoformat()
     row = connection.execute(
-        "SELECT count(*) AS total FROM contracts c WHERE c.status = 'active' "
-        "AND c.end_date >= ? AND NOT EXISTS ("
-        "  SELECT 1 FROM meter_readings m WHERE m.contract_id = c.id AND m.read_on >= ?)",
-        (on.isoformat(), since),
+        "SELECT count(*) AS total FROM contract_terms c WHERE c.start_date <= ? "
+        "AND ? BETWEEN c.since AND c.until_day AND c.agreed_end > ? AND NOT EXISTS ("
+        "  SELECT 1 FROM power_intervals m WHERE m.contract_id = c.id AND m.read_on >= ?"
+        " AND m.read_on <= ?)",
+        (on.isoformat(), on.isoformat(), on.isoformat(), since, on.isoformat()),
     ).fetchone()
     return integer(row, "total") if row is not None else 0
 
@@ -95,7 +98,7 @@ def build_season_turn(
     """Everything the week of the turn has to settle, counted rather than listed."""
     turn_on = _turn_on(on)
     ending = expiring_contracts(connection, today=on, days=max(1, (turn_on - on).days))
-    deposits, deposit_count = _deposits_to_return(connection, turn_on)
+    deposits, deposit_count = _deposits_to_return(connection, turn_on, on)
     return SeasonTurn(
         on=on,
         turn_on=turn_on,

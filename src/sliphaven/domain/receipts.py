@@ -27,6 +27,7 @@ class Receipt:
     invoice: Invoice
     owner_name: str
     outstanding_after: Money
+    available: Money
 
     @property
     def settled_in_full(self) -> bool:
@@ -35,12 +36,9 @@ class Receipt:
 
 def _owner_of(connection: sqlite3.Connection, invoice: Invoice) -> str:
     row = connection.execute(
-        "SELECT o.name AS owner_name FROM contracts c JOIN owners o ON o.id = c.owner_id"
-        " WHERE ? = 'contract' AND c.id = ?"
-        " UNION ALL "
-        "SELECT o.name AS owner_name FROM stays s JOIN owners o ON o.id = s.owner_id"
-        " WHERE ? = 'stay' AND s.id = ?",
-        (invoice.subject_kind, invoice.subject_id, invoice.subject_kind, invoice.subject_id),
+        "SELECT o.name AS owner_name FROM invoices i "
+        "JOIN owners o ON o.id=json_extract(i.terms,'$.owner') WHERE i.id=?",
+        (invoice.id,),
     ).fetchone()
     return "unknown owner" if row is None else text(row, "owner_name")
 
@@ -49,11 +47,26 @@ def build_receipt(connection: sqlite3.Connection, clock: Clock, payment_id: str)
     """Read one payment back as the slip the desk hands over."""
     payment = PaymentRepository(connection, clock).get(payment_id)
     invoice = InvoiceRepository(connection, clock).get(payment.invoice_id)
+    # Free the latest receipts first. A refund reduces what remains available.
+    free = max(0, -invoice.outstanding.cents)
+    available = 0
+    for row in connection.execute(
+        "SELECT p.id,p.amount_cents-coalesce((SELECT sum(amount_cents) FROM refunds "
+        "WHERE payment_id=p.id),0) amount_cents FROM payments p "
+        "WHERE invoice_id=? AND reversed_on IS NULL "
+        "ORDER BY received_on DESC,rowid DESC",
+        (invoice.id,),
+    ):
+        if row["id"] == payment.id:
+            available = min(free, row["amount_cents"])
+            break
+        free = max(0, free - row["amount_cents"])
     return Receipt(
+        available=Money(available),
         payment=payment,
         invoice=invoice,
         owner_name=_owner_of(connection, invoice),
-        outstanding_after=invoice.outstanding,
+        outstanding_after=max(Money.zero(), invoice.outstanding),
     )
 
 
@@ -65,6 +78,8 @@ def receipt_text(receipt: Receipt) -> str:
         f"  received  {receipt.payment.amount} by {receipt.payment.method}"
         f" on {receipt.payment.received_on.isoformat()}",
     ]
+    if receipt.available.cents:
+        lines.append(f"  available for refund {receipt.available}")
     if receipt.payment.reference:
         lines.append(f"  reference {receipt.payment.reference}")
     lines.append(

@@ -107,14 +107,16 @@ def test_a_deposit_held_for_an_ended_contract_is_coming_back(
     assert found.deposits_held_for == 1
 
 
-def test_a_running_contract_with_no_reading_is_flagged(
+def test_a_contract_with_no_reading_is_flagged_only_after_it_starts(
     connection: sqlite3.Connection,
     clock,
     yard: dict[str, object],  # type: ignore[no-untyped-def]
 ) -> None:
     _contract_ending(connection, clock, yard, ends=date(2027, 5, 1))
     found = build_season_turn(connection, clock, on=date(2026, 10, 15))
-    assert found.meters_unread == 1
+    # The 180-day contract starts on November 2, after the October desk day.
+    assert found.meters_unread == 0
+    assert build_season_turn(connection, clock, on=date(2026, 11, 3)).meters_unread == 1
 
 
 def test_the_command_reads_the_turn_sheet(cli_yard: dict[str, object]) -> None:

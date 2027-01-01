@@ -64,6 +64,7 @@ def take_deposit(
                 LedgerEntryInput(account=Account.CASH, debit=amount),
                 LedgerEntryInput(account=Account.CUSTOMER_DEPOSITS, credit=amount),
             ],
+            on=moved_on,
             memo=f"deposit received on {contract_id}",
         )
         return deposits.held(contract_id)
@@ -103,6 +104,7 @@ def refund_deposit(
                 LedgerEntryInput(account=Account.CUSTOMER_DEPOSITS, debit=amount),
                 LedgerEntryInput(account=Account.CASH, credit=amount),
             ],
+            on=moved_on,
             memo=f"deposit refunded on {contract_id}",
         )
         return deposits.held(contract_id)
@@ -160,6 +162,7 @@ def forfeit_deposit(
                 LedgerEntryInput(account=Account.CUSTOMER_DEPOSITS, debit=amount),
                 LedgerEntryInput(account=Account.OTHER_REVENUE, credit=amount),
             ],
+            on=moved_on,
             memo=f"deposit forfeited on {contract_id}: {clean}",
         )
         return deposits.held(contract_id)
@@ -214,6 +217,7 @@ def restore_deposit(
                 LedgerEntryInput(account=Account.OTHER_REVENUE, debit=amount),
                 LedgerEntryInput(account=Account.CUSTOMER_DEPOSITS, credit=amount),
             ],
+            on=moved_on,
             memo=f"deposit forfeit restored on {contract_id}: {clean}",
         )
         return deposits.held(contract_id)
@@ -284,6 +288,7 @@ def apply_deposit(
                 LedgerEntryInput(account=Account.CUSTOMER_DEPOSITS, debit=amount),
                 LedgerEntryInput(account=Account.RECEIVABLE, credit=amount),
             ],
+            on=moved_on,
             memo=f"deposit applied to invoice {invoice.number}",
         )
         return deposits.held(contract_id), invoices.get(invoice_id).outstanding
@@ -348,6 +353,7 @@ def unapply_deposit(
                 LedgerEntryInput(account=Account.RECEIVABLE, debit=amount),
                 LedgerEntryInput(account=Account.CUSTOMER_DEPOSITS, credit=amount),
             ],
+            on=moved_on,
             memo=f"deposit application undone on invoice {invoice.number}: {clean}",
         )
         return deposits.held(contract_id), invoices.get(invoice_id).outstanding
@@ -357,12 +363,11 @@ def _applied_to(connection: sqlite3.Connection, contract_id: str, number: str) -
     """What the deposit movements say went onto one invoice."""
     row = connection.execute(
         """
-        SELECT COALESCE(SUM(CASE kind WHEN 'applied' THEN amount_cents ELSE -amount_cents END), 0)
-               AS applied
-          FROM deposits
-         WHERE contract_id = ? AND reason LIKE ?
+        SELECT coalesce(sum(m.paid),0) applied
+        FROM money_movements m JOIN invoices i ON i.id=m.invoice_id
+        WHERE m.event='deposit' AND i.subject_id=? AND i.number=?
         """,
-        (contract_id, f"%{number}%"),
+        (contract_id, number),
     ).fetchone()
     if row is None:
         return Money.zero()

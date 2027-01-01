@@ -110,13 +110,18 @@ def reminders_due(
     invoices = InvoiceRepository(connection, clock)
     reminders = ReminderRepository(connection, clock)
     due: list[InvoiceToChase] = []
-    for invoice in invoices.list_all(status=InvoiceStatus.ISSUED):
-        if invoice.outstanding.is_zero:
+    from sliphaven.periods import DateRange
+
+    for invoice in invoices.register(
+        DateRange(date.min, today + timedelta(days=1)), status=InvoiceStatus.ISSUED
+    ):
+        if invoice.outstanding.cents <= 0:
             continue
-        if invoice.disputed:
+        if invoice.disputed_as_of(today):
             # The office is already looking at it; chasing now reads as deafness.
             continue
-        last = reminders.last_sent(invoice.id)
+        sent = [r for r in reminders.list_for_invoice(invoice.id) if r.sent_on <= today]
+        last = sent[-1].sent_on if sent else None
         if last is not None and last > cutoff:
             continue
         issued_on = invoice.issued_on or invoice.period.end
@@ -124,7 +129,7 @@ def reminders_due(
             InvoiceToChase(
                 invoice=invoice,
                 last_sent=last,
-                reminders_sent=reminders.last_level(invoice.id),
+                reminders_sent=len(sent),
                 days_since_issued=max(0, (today - issued_on).days),
             )
         )

@@ -13,7 +13,6 @@ from datetime import date
 
 from sliphaven.clock import Clock
 from sliphaven.domain import correction_core
-from sliphaven.errors import ConflictError
 from sliphaven.spec.entities import WaterReading
 from sliphaven.store.connection import transaction
 from sliphaven.store.repositories.water import WaterReadingRepository
@@ -25,6 +24,7 @@ class WaterCorrection:
 
     reading: WaterReading
     was_litres: int
+    adjustments: dict[str, int]
     invoice: str | None = None
 
     @property
@@ -53,6 +53,7 @@ def correct_water_reading(
     on: date,
     actor: str,
     rebill: bool = False,
+    accept_legacy: bool = False,
 ) -> WaterCorrection:
     """Replace the figure on one water reading, moving the invoice when it was already billed."""
     clean = correction_core.check_reason(reason)
@@ -60,25 +61,19 @@ def correct_water_reading(
     with transaction(connection):
         readings = WaterReadingRepository(connection, clock)
         reading = readings.get(reading_id)
-        billed = correction_core.billed_invoice(connection, reading)
-        if billed is not None and not rebill:
-            raise ConflictError(
-                "that month is already billed; pass --rebill to move the invoice too",
-                invoice=billed[0],
-                month=billed[1],
-            )
-        moved = 0
-        if billed is not None:
-            moved = correction_core.move_the_bill(
-                connection,
-                clock,
-                billed[0],
-                spec=correction_core.WATER,
-                note=f"corrected water reading of {reading.read_on.isoformat()}: {clean}",
-                moved=litres - reading.litres,
-                on=on,
-                actor=actor,
-            )
+        adjustments = correction_core.correct_intervals(
+            connection,
+            clock,
+            reading,
+            correction_core.WATER,
+            litres,
+            on=on,
+            actor=actor,
+            reason=clean,
+            rebill=rebill,
+            accept_legacy=accept_legacy,
+        )
+        moved = sum(adjustments.values())
         corrected = readings.correct(
             reading.id,
             litres=litres,
@@ -86,9 +81,11 @@ def correct_water_reading(
             on=on,
             actor=actor,
             rebill_cents=moved,
+            adjustments=adjustments,
         )
     return WaterCorrection(
         reading=corrected,
         was_litres=reading.litres,
-        invoice=None if billed is None else billed[0],
+        adjustments=adjustments,
+        invoice=next(iter(adjustments), None),
     )

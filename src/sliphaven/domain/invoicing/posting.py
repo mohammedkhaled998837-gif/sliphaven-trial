@@ -55,7 +55,9 @@ def post_invoice(
         if amount.is_zero:
             continue
         entries.append(LedgerEntryInput(account, credit=amount))
-    return ledger.post(entries, memo=f"Invoice {invoice_number} issued")
+    return ledger.post(
+        entries, memo=f"Invoice {invoice_number} issued", on=ledger.billing_day(invoice_number)
+    )
 
 
 def void_invoice(
@@ -100,6 +102,11 @@ def void_invoice(
             entries.append(LedgerEntryInput(Account.BAD_DEBT, credit=record.written_off))
         LedgerRepository(connection, clock).post(entries, memo=f"Invoice {voided.number} voided")
         if not record.written_off.is_zero:
+            connection.execute(
+                "UPDATE write_offs SET reversed_on=?,reverse_reason=? WHERE invoice_id=? "
+                "AND reversed_on IS NULL",
+                (clock.today().isoformat(), reason, invoice_id),
+            )
             voided = invoices.clear_written_off(invoice_id, actor=actor)
     return voided
 

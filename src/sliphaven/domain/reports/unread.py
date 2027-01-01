@@ -16,24 +16,23 @@ from sliphaven.periods import DateRange
 
 _QUERY = """
 SELECT 'contract' AS kind, c.id AS subject_id, b.code AS berth, o.name AS owner
-  FROM contracts c
+  FROM contract_terms c
   JOIN berths b ON b.id = c.berth_id
   JOIN owners o ON o.id = c.owner_id
- WHERE c.status IN ('active', 'suspended')
-   AND c.start_date < ? AND c.end_date > ?
+ WHERE date(?,'-1 day') BETWEEN c.since AND c.until_day
+   AND c.start_date < ? AND c.agreed_end > ?
    AND NOT EXISTS (
-       SELECT 1 FROM meter_readings m
+       SELECT 1 FROM power_intervals m
         WHERE m.contract_id = c.id AND m.read_on >= ? AND m.read_on < ?
    )
 UNION ALL
 SELECT 'stay' AS kind, s.id AS subject_id, b.code AS berth, o.name AS owner
-  FROM stays s
+  FROM occupied_stays s
   JOIN berths b ON b.id = s.berth_id
   JOIN owners o ON o.id = s.owner_id
- WHERE s.status IN ('checked_in', 'planned')
-   AND s.arrival_date < ? AND s.departure_date > ?
+ WHERE s.arrival_date < ? AND s.service_end > ?
    AND NOT EXISTS (
-       SELECT 1 FROM meter_readings m
+       SELECT 1 FROM power_intervals m
         WHERE m.stay_id = s.id AND m.read_on >= ? AND m.read_on < ?
    )
 ORDER BY berth, kind, subject_id
@@ -61,6 +60,7 @@ class UnreadReport:
 def build_unread_report(connection: sqlite3.Connection, period: DateRange) -> UnreadReport:
     """Agreements live in the period with no meter reading inside it."""
     params = (
+        period.end.isoformat(),
         period.end.isoformat(),
         period.start.isoformat(),
         period.start.isoformat(),

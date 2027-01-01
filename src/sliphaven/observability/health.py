@@ -101,7 +101,8 @@ def _writable(connection: sqlite3.Connection) -> Check:
 
 
 def _disk_space(path: Path, minimum: int) -> Check:
-    target = path if path.exists() else path.parent
+    # Windows cannot measure a file named without its folder, such as ./marina.db.
+    target = path.resolve().parent
     try:
         free = shutil.disk_usage(target).free
     except OSError as exc:

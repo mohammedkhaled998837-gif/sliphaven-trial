@@ -9,7 +9,7 @@ total on the screen is the sum of the rows above it rather than a second calcula
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from sliphaven.cli.kit import table
@@ -31,6 +31,7 @@ class PaymentBook:
     end: date
     method: str | None
     payments: tuple[Payment, ...]
+    reversals: tuple[Payment, ...] = ()
 
     @property
     def total(self) -> Money:
@@ -39,7 +40,7 @@ class PaymentBook:
     @property
     def reversed_total(self) -> Money:
         """What the desk took in the range and the marina later had to give back."""
-        return Money.sum(payment.amount for payment in self.payments if payment.reversed)
+        return Money.sum(payment.amount for payment in self.reversals)
 
     @property
     def net(self) -> Money:
@@ -58,7 +59,11 @@ class PaymentBook:
 
     def kept_by_method(self) -> dict[str, Money]:
         """The money still standing per method: the drawer minus what was taken back."""
-        return _totals_by_method(self.kept)
+        totals = self.by_method
+        for reversal in self.reversals:
+            method = reversal.method
+            totals[method] = totals.get(method, Money.zero()) - reversal.amount
+        return {name: amount for name, amount in totals.items() if not amount.is_zero}
 
 
 def _totals_by_method(payments: tuple[Payment, ...]) -> dict[str, Money]:
@@ -87,7 +92,19 @@ def read_book(
         )
     clean = None if method is None else method.strip() or None
     payments = PaymentRepository(connection, clock).list_between(start, end, method=clean)
-    return PaymentBook(start=start, end=end, method=clean, payments=tuple(payments))
+    reversals = PaymentRepository(connection, clock).reversed_between(start, end)
+    return PaymentBook(
+        start=start,
+        end=end,
+        method=clean,
+        payments=tuple(
+            replace(p, reversed_on=None, reverse_reason="")
+            if p.reversed_on and p.reversed_on > end
+            else p
+            for p in payments
+        ),
+        reversals=tuple(p for p in reversals if not clean or p.method == clean),
+    )
 
 
 def book_lines(book: PaymentBook) -> list[str]:

@@ -8,7 +8,8 @@ from datetime import date
 import click
 
 from sliphaven.cli.cmd_contract import contract
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, table
+from sliphaven.cli.kit import AppContext, MoneyParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.deposits import (
     apply_deposit,
     forfeit_deposit,
@@ -48,7 +49,7 @@ def deposit() -> None:
 @deposit.command("take")
 @click.argument("contract_id")
 @click.option("--amount", required=True, type=MoneyParam())
-@click.option("--on", "moved_on", required=True, type=DateParam())
+@click.option("--on", "moved_on", required=True, type=EventDay())
 @click.pass_obj
 def deposit_take(context: AppContext, contract_id: str, amount: Money, moved_on: date) -> None:
     """Record a deposit received against a contract."""
@@ -62,7 +63,7 @@ def deposit_take(context: AppContext, contract_id: str, amount: Money, moved_on:
 @deposit.command("refund")
 @click.argument("contract_id")
 @click.option("--amount", required=True, type=MoneyParam())
-@click.option("--on", "moved_on", required=True, type=DateParam())
+@click.option("--on", "moved_on", required=True, type=EventDay())
 @click.pass_obj
 def deposit_refund(context: AppContext, contract_id: str, amount: Money, moved_on: date) -> None:
     """Give a deposit back to the owner."""
@@ -77,7 +78,7 @@ def deposit_refund(context: AppContext, contract_id: str, amount: Money, moved_o
 @click.argument("contract_id")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--reason", required=True, help="What the money was kept for, in the owner's words.")
-@click.option("--on", "moved_on", required=True, type=DateParam())
+@click.option("--on", "moved_on", required=True, type=EventDay())
 @click.pass_obj
 def deposit_forfeit(
     context: AppContext, contract_id: str, amount: Money, reason: str, moved_on: date
@@ -107,7 +108,7 @@ def deposit_forfeit(
 @click.argument("contract_id")
 @click.option("--amount", required=True, type=MoneyParam())
 @click.option("--reason", required=True, help="Why the forfeit was wrong.")
-@click.option("--on", "moved_on", required=True, type=DateParam())
+@click.option("--on", "moved_on", required=True, type=EventDay())
 @click.pass_obj
 def deposit_restore(
     context: AppContext, contract_id: str, amount: Money, reason: str, moved_on: date
@@ -138,7 +139,7 @@ def deposit_restore(
 @click.option("--to", "to_contract", required=True, help="The contract that takes the deposit on.")
 @click.option("--amount", default=None, type=MoneyParam(), help="Part of it; defaults to all.")
 @click.option("--reason", required=True, help="Why the boat moved, in a line.")
-@click.option("--on", "moved_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "moved_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def deposit_transfer(
     context: AppContext,
@@ -220,7 +221,7 @@ def deposit_show(context: AppContext, contract_id: str) -> None:
 @click.argument("contract_id")
 @click.argument("invoice")
 @click.option("--amount", required=True, type=MoneyParam())
-@click.option("--on", "moved_on", required=True, type=DateParam())
+@click.option("--on", "moved_on", required=True, type=EventDay())
 @click.pass_obj
 def deposit_apply(
     context: AppContext, contract_id: str, invoice: str, amount: Money, moved_on: date
@@ -258,7 +259,7 @@ def deposit_apply(
 @click.argument("contract_id")
 @click.argument("invoice")
 @click.option("--amount", required=True, type=MoneyParam())
-@click.option("--on", "moved_on", required=True, type=DateParam())
+@click.option("--on", "moved_on", required=True, type=EventDay())
 @click.option("--reason", required=True, help="Why the application is being undone.")
 @click.pass_obj
 def deposit_unapply(

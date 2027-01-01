@@ -34,7 +34,7 @@ def vacancy_export(context: AppContext, on: date | None, days: int, destination:
 
     day = on if on is not None else context.clock.today()
     found = build_vacancy_report(
-        context.connection, context.clock, on=day, days=days, daily_rate=default_rate(context)
+        context.connection, context.clock, on=day, days=days, daily_rate=default_rate(context, day)
     )
     written = write_csv(
         Path(destination),

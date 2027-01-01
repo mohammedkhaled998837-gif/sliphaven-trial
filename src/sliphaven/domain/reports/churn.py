@@ -14,20 +14,22 @@ from decimal import Decimal
 
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 _ENDED = (
-    "SELECT c.id AS contract_id, c.end_date, o.name AS owner_name, b.code AS berth_code, "
-    "       coalesce((SELECT sum(i.total_cents) FROM invoices i "
+    "SELECT c.id AS contract_id, c.agreed_end AS end_date, o.name AS owner_name, "
+    "b.code AS berth_code, "
+    "       coalesce((SELECT sum(i.total_cents-i.credited_cents) FROM balances i "
     "                  WHERE i.subject_kind = 'contract' AND i.subject_id = c.id "
-    "                    AND i.status = 'issued'), 0) AS billed, "
+    "                    ), 0) AS billed, "
     "       EXISTS (SELECT 1 FROM contracts n WHERE n.vessel_id = c.vessel_id AND n.id <> c.id "
-    "                 AND n.start_date >= c.end_date) AS renewed "
-    "FROM contracts c "
+    "                 AND n.start_date >= c.agreed_end) AS renewed "
+    "FROM (SELECT * FROM contract_terms WHERE ? BETWEEN since AND until_day) c "
     "JOIN owners o ON o.id = c.owner_id "
     "JOIN berths b ON b.id = c.berth_id "
-    "WHERE c.end_date >= ? AND c.end_date < ? "
-    "ORDER BY c.end_date, o.name"
+    "WHERE c.agreed_end >= ? AND c.agreed_end < ? "
+    "ORDER BY c.agreed_end, o.name"
 )
 
 
@@ -72,7 +74,16 @@ def build_churn_report(
     ``grace_days`` gives a renewal a few days to be drafted after the old contract ends, which is
     what the office actually does when the paperwork runs late.
     """
-    rows = connection.execute(_ENDED, (period.start.isoformat(), period.end.isoformat())).fetchall()
+    rows = movements(
+        connection,
+        _ENDED,
+        through=period.end - timedelta(days=1),
+        params=(
+            (period.end - timedelta(days=1)).isoformat(),
+            period.start.isoformat(),
+            period.end.isoformat(),
+        ),
+    )
     departed: list[DepartedOwner] = []
     for row in rows:
         if bool(row["renewed"]):

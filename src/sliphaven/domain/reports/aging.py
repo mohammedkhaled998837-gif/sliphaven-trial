@@ -6,14 +6,16 @@ invoice only appears once it is issued with something still outstanding.
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.spec.entities import CreditNote, Invoice, Payment
 from sliphaven.spec.enums import InvoiceStatus
+from sliphaven.store.money_days import open_amounts
 
 BUCKETS: tuple[str, ...] = ("0-30", "31-60", "61-90", "90+")
 
@@ -104,3 +106,28 @@ def settled_by_invoice(
             continue
         settled[note.invoice_id] = settled.get(note.invoice_id, Money.zero()) + note.amount
     return settled
+
+
+def aged_at(connection: sqlite3.Connection, invoices: Iterable[Invoice], on: date) -> AgingReport:
+    """Age each increase separately. Settlements discharge the oldest balance first."""
+    documents = {invoice.id: invoice for invoice in invoices}
+    parts = []
+    for key, charges in open_amounts(connection, on).items():
+        if key not in documents:
+            continue
+        daily: dict[date, int] = {}
+        for day, _, amount in charges:
+            daily[day] = daily.get(day, 0) + amount
+        for day, amount in daily.items():
+            parts.append(
+                replace(
+                    documents[key],
+                    status=InvoiceStatus.ISSUED,
+                    issued_on=day,
+                    total=Money(amount),
+                    paid=Money.zero(),
+                    credited=Money.zero(),
+                    written_off=Money.zero(),
+                )
+            )
+    return build_aging(parts, on)

@@ -5,6 +5,64 @@ Changelog, and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.117.0] - 2027-01-01
+
+- `healthcheck` reads the free space when the database is named without its folder,
+  such as `./marina.db` on Windows.
+
+- Power and water bill dial differences across months, agreements and stays.
+  A missing month carries its units forward. Enter the opening with the first
+  reading or record a vacant berth. The desk identifies an assumed zero start.
+  Swaps start a new dial even on an empty berth.
+  `water swap` and `water swaps` record and list water meter changes. Lists, imports, trends,
+  allowances, spikes and utility reports follow the same intervals and report
+  unoccupied use on its own. The leakage report shows these units without pricing them.
+  Late entries that would change a bill are refused.
+
+- A dial correction reprices both adjacent intervals on their own invoices.
+  The command and history list each difference. The account shows each movement once.
+  Automatic corrections stay out of the manual charge log.
+  Upgrade 50 preserves sent figures and asks before reconciling old dial sums.
+
+- Season closing, departure, renewal and deposit reports use the agreed end
+  known on the day requested, including before a later extension or termination.
+  Churn, closure impact, unread, meter gaps and unbilled reports use the same history.
+
+- `meter correct --rebill` and `water correct --rebill` price the whole billed interval at
+  its original terms, including allowances, blocks and rounding. Repeat corrections keep
+  each operator, day, reason and difference in history and the correction reports.
+
+- Paid invoices take corrections directly. `payment receipt` shows the released excess and
+  `payment refund --invoice ? --payment ?` returns only what is still available on that receipt.
+  Partial refunds use the remaining cash once. Other receipts can still be reversed when covered.
+  Money received before a later meter credit can be entered with its actual date.
+
+- Billing and the unbilled, occupancy, reading, vacancy and season reports use service dates,
+  including contracts terminated since. Vacancy uses the tariff on the requested day.
+  A new reading in an invoiced interval is refused with directions for correcting the bill.
+
+- Invoices keep the owner, berth and tariff at billing. A void, replacement, extra charge,
+  credit, fee waiver, write-off or recovery changes the books on its own day. Issuing a draft
+  posts it once. Cancelling an unissued draft posts nothing. A replacement refuses an extra
+  charge backdated before issue. Manual charges after a charge reversal must be dated
+  on or after the reversal. Void refusals list the affected payments, deposits or credits. Monthly invoice lists and CSV exports show the register
+  at month end. Ledger exports print the business date used to select the posting.
+
+- Revenue, utilities, collections, payment books, takings, ledger, cash, deposits, payment
+  plans, statements and their exports use dated activity. A reversal leaves the receipt in
+  its original month. Balances, disputes, work awaiting billing and debt reports respect
+  the cutoff. Aging and late fees count increases from the day the extra charge arose.
+  Day sheets and their exports separate charges, voids, credits and reversed payments.
+  Deposit flow includes applications. Payment books list reversals. Statement files use
+  the account descriptions. Fee previews use disputes open on the preview date.
+  Write-off recoveries reduce their own month's losses. Reopened debt is measured on the
+  reversal day. Contract accounts include the last day requested. Reminders and dock views
+  respect the requested day. Fuel and store reports use the movement date. Payment exports keep the billed owner after a transfer.
+
+- Commands that record actual money or usage refuse future dates, including dated import
+  rows. Plans, bookings, quotes and previews remain available. Database upgrade 49 recovers
+  old posting days where possible and warns about undated entries omitted from dated reports.
+
 ## [0.116.0] - 2026-12-29
 
 - `report finding-chase` lists the standing findings with the last thing said about each,

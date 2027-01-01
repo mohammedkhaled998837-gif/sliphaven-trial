@@ -12,33 +12,13 @@ from dataclasses import dataclass
 
 from sliphaven.money import Money
 from sliphaven.periods import DateRange
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
-_CONTRACT_MONEY = (
-    "SELECT b.id AS berth_id, b.code AS berth_code, d.code AS dock_code, "
-    "sum(i.total_cents) AS billed, "
-    "sum(i.paid_cents + i.credited_cents) AS settled, "
-    "sum(i.total_cents - i.paid_cents - i.credited_cents - i.written_off_cents) AS outstanding "
-    "FROM invoices i "
-    "JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id "
-    "JOIN berths b ON b.id = c.berth_id "
-    "JOIN docks d ON d.id = b.dock_id "
-    "WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ? "
-    "GROUP BY b.id, b.code, d.code"
-)
-
-_STAY_MONEY = (
-    "SELECT b.id AS berth_id, b.code AS berth_code, d.code AS dock_code, "
-    "sum(i.total_cents) AS billed, "
-    "sum(i.paid_cents + i.credited_cents) AS settled, "
-    "sum(i.total_cents - i.paid_cents - i.credited_cents - i.written_off_cents) AS outstanding "
-    "FROM invoices i "
-    "JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id "
-    "JOIN berths b ON b.id = s.berth_id "
-    "JOIN docks d ON d.id = b.dock_id "
-    "WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ? "
-    "GROUP BY b.id, b.code, d.code"
-)
+_MONEY = """
+ SELECT berth_id, sum(total_cents-credited_cents) billed, sum(paid_cents) settled,
+        sum(outstanding) outstanding FROM balances GROUP BY berth_id
+"""
 
 _ALL_BERTHS = (
     "SELECT b.id AS berth_id, b.code AS berth_code, d.code AS dock_code "
@@ -89,20 +69,14 @@ class BerthMoneyReport:
 def _totals(
     connection: sqlite3.Connection, period: DateRange
 ) -> dict[str, tuple[Money, Money, Money]]:
-    bounds = (period.start.isoformat(), period.end.isoformat())
-    found: dict[str, tuple[Money, Money, Money]] = {}
-    for statement in (_CONTRACT_MONEY, _STAY_MONEY):
-        for row in connection.execute(statement, bounds).fetchall():
-            key = text(row, "berth_id")
-            billed, settled, outstanding = found.get(
-                key, (Money.zero(), Money.zero(), Money.zero())
-            )
-            found[key] = (
-                billed + Money(integer(row, "billed")),
-                settled + Money(integer(row, "settled")),
-                outstanding + Money(integer(row, "outstanding")),
-            )
-    return found
+    return {
+        text(row, "berth_id"): (
+            Money(integer(row, "billed")),
+            Money(integer(row, "settled")),
+            Money(integer(row, "outstanding")),
+        )
+        for row in movements(connection, _MONEY, period)
+    }
 
 
 def build_berth_money(

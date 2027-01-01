@@ -53,7 +53,7 @@ def _owner_of(connection: sqlite3.Connection, invoice_id: str) -> str:
     row = connection.execute(
         "SELECT o.name AS owner_name FROM invoices i"
         " JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id"
-        " JOIN owners o ON o.id = c.owner_id WHERE i.id = ?"
+        " JOIN owners o ON o.id = json_extract(i.terms,'$.owner') WHERE i.id = ?"
         " UNION ALL "
         "SELECT o.name AS owner_name FROM invoices i"
         " JOIN stays s ON i.subject_kind = 'stay' AND s.id = i.subject_id"
@@ -68,7 +68,7 @@ def build_plan_report(connection: sqlite3.Connection, clock: Clock, *, on: date)
     standings: list[PlanStanding] = []
     for plan in PlanRepository(connection, clock).list_all():
         view = plan_for(connection, clock, plan.invoice_id, on=on)
-        if view is None:
+        if view is None or view.plan.id != plan.id:
             continue
         standings.append(PlanStanding(owner_name=_owner_of(connection, plan.invoice_id), view=view))
     standings.sort(key=lambda row: (-row.view.behind.cents, row.number))

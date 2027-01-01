@@ -17,15 +17,16 @@ from sliphaven.periods import DateRange
 
 _QUERY = """
 SELECT 'contract' AS kind, c.id AS subject_id, b.code AS berth, o.name AS owner
-  FROM contracts c
+  FROM contract_terms c
   JOIN berths b ON b.id = c.berth_id
   JOIN owners o ON o.id = c.owner_id
- WHERE c.status IN ('active', 'suspended')
-   AND c.start_date < ? AND c.end_date > ?
+ WHERE date(?,'-1 day') BETWEEN c.since AND c.until_day
+   AND c.start_date < ? AND c.agreed_end > ?
    AND NOT EXISTS (
        SELECT 1 FROM invoices i
         WHERE i.subject_kind = 'contract' AND i.subject_id = c.id
-          AND i.status = 'issued'
+          AND nullif(i.issued_on,'') IS NOT NULL
+          AND (i.voided_on IS NULL OR i.voided_on >= ?)
           AND i.period_start < ? AND i.period_end > ?
    )
 UNION ALL
@@ -37,7 +38,8 @@ SELECT 'stay' AS kind, s.id AS subject_id, b.code AS berth, o.name AS owner
    AND s.checked_out_on >= ? AND s.checked_out_on < ?
    AND NOT EXISTS (
        SELECT 1 FROM invoices i
-        WHERE i.subject_kind = 'stay' AND i.subject_id = s.id AND i.status = 'issued'
+        WHERE i.subject_kind = 'stay' AND i.subject_id = s.id AND nullif(i.issued_on,'') IS NOT NULL
+          AND (i.voided_on IS NULL OR i.voided_on >= ?)
    )
 ORDER BY berth, kind, subject_id
 """
@@ -67,5 +69,7 @@ def build_unbilled_report(connection: sqlite3.Connection, period: DateRange) -> 
     end = period.end.isoformat()
     return UnbilledReport(
         period=period,
-        rows=agreement_rows(connection, _QUERY, (end, start, end, start, start, end)),
+        rows=agreement_rows(
+            connection, _QUERY, (end, end, start, end, end, start, start, end, end)
+        ),
     )

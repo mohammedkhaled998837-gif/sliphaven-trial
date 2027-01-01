@@ -60,16 +60,16 @@ class VacancyReport:
 def _holder(connection: sqlite3.Connection, berth_id: str, on: date) -> tuple[date | None, str]:
     """The day the berth's current agreement ends, and who holds it."""
     row = connection.execute(
-        "SELECT end_date AS ends, 'contract' AS kind, "
+        "SELECT service_end AS ends, 'contract' AS kind, "
         "  (SELECT name FROM owners o JOIN contracts c2 ON c2.owner_id = o.id "
         "    WHERE c2.id = contracts.id) AS who "
-        "FROM contracts WHERE berth_id = ? AND status IN ('active', 'suspended') "
-        "  AND start_date <= ? AND end_date > ? "
+        "FROM billable_contracts contracts WHERE berth_id = ? "
+        "  AND start_date <= ? AND service_end > ? "
         "UNION ALL "
-        "SELECT departure_date, 'stay', "
+        "SELECT service_end, 'stay', "
         "  (SELECT name FROM owners o JOIN stays s2 ON s2.owner_id = o.id WHERE s2.id = stays.id) "
-        "FROM stays WHERE berth_id = ? AND status IN ('planned', 'checked_in') "
-        "  AND arrival_date <= ? AND departure_date > ? "
+        "FROM occupied_stays stays WHERE berth_id = ? "
+        "  AND arrival_date <= ? AND service_end > ? "
         "ORDER BY ends LIMIT 1",
         (
             berth_id,

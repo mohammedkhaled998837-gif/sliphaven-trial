@@ -69,13 +69,14 @@ def test_a_period_with_no_fee_says_so(yard) -> None:
     assert quiet.total.is_zero
 
 
-def test_the_command_answers_through_the_parser(cli_yard: dict[str, object]) -> None:
+def test_the_command_answers_through_the_parser(cli_yard: dict[str, object], desk_day) -> None:
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
     shown = invoke_json(["invoice", "show", str(invoice["number"])], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"]))
     late = late.replace(year=late.year + 1)
+    desk_day(late)
     ok(
         [
             "invoice",
@@ -155,13 +156,14 @@ def test_the_arrears_report_adds_the_fee_per_owner(cli_yard: dict[str, object]) 
     assert after["total_cents"] == shown["total_cents"]
 
 
-def test_the_report_adds_the_fees_up_per_owner(cli_yard: dict[str, object]) -> None:
+def test_the_report_adds_the_fees_up_per_owner(cli_yard: dict[str, object], desk_day) -> None:
     """An owner's statement is written from this total, so it has to add up."""
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
     shown = invoke_json(["invoice", "show", str(invoice["number"])], db=db)[1]
     late = date.fromisoformat(str(shown["issued_on"])) + timedelta(days=40)
+    desk_day(late)
     ok(
         [
             "invoice",
@@ -185,16 +187,20 @@ def test_the_report_adds_the_fees_up_per_owner(cli_yard: dict[str, object]) -> N
     assert "in total" in body
 
 
-def test_the_statement_says_how_much_of_the_bill_is_penalty(cli_yard: dict[str, object]) -> None:
+def test_the_statement_says_how_much_of_the_bill_is_penalty(
+    cli_yard: dict[str, object], desk_day
+) -> None:
     """The fee is inside the invoice's charge; the statement names it separately."""
     from pathlib import Path
 
+    desk_day(date(2026, 5, 31))
     db = cli_yard["db"]
     billed_contract(db, cli_yard, "2026-05")  # type: ignore[arg-type]
     invoice = invoke_json(["invoice", "list"], db=db)[1]["invoices"][0]
     shown = invoke_json(["invoice", "show", str(invoice["number"])], db=db)[1]
     issued = date.fromisoformat(str(shown["issued_on"]))
     late = issued + timedelta(days=40)
+    desk_day(late)
     ok(
         [
             "invoice",
@@ -228,6 +234,8 @@ def test_the_statement_says_how_much_of_the_bill_is_penalty(cli_yard: dict[str, 
     assert payload["late_fee_cents"] > 0
     assert payload["late_fees"][0]["invoice"] == invoice["number"]
     assert payload["late_fee_cents"] < payload["charged_cents"]
+    assert payload["late_fee_cents"] == 1223
+    assert payload["charged_cents"] == 125223
 
 
 def test_a_quote_for_a_past_day_deducts_only_what_was_charged_by_then(yard) -> None:

@@ -106,6 +106,7 @@ def transfer_deposit(
                 LedgerEntryInput(Account.CUSTOMER_DEPOSITS, debit=moving),
                 LedgerEntryInput(Account.CUSTOMER_DEPOSITS, credit=moving),
             ],
+            on=on,
             memo=f"Deposit moved from {source.id} to {target.id}: {clean}",
         )
         return TransferredDeposit(

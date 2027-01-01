@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date
 
-from sliphaven.domain import correction_core
+from sliphaven.domain import dials
 from sliphaven.errors import ConflictError, NotFoundError, ValidationError
 from sliphaven.ids import new_id
 from sliphaven.periods import DateRange
@@ -76,28 +76,17 @@ class MeterRepository(Audited):
             stay_id=stay_id,
             read_on=read_on,
         )
-        previous = self._neighbour(berth_id, contract_id, stay_id, read_on, before=True)
-        if previous is not None and int(previous["amount"]) > kwh_milli:
-            # A meter counts up. A lower reading after a higher one is a typo that
-            # would under-bill the owner for every unit between the two, and the
-            # office would not see it until the boat left.
-            raise ConflictError(
-                "a reading cannot be lower than the one before it",
-                berth_id=berth_id,
-                given_kwh_milli=kwh_milli,
-                previous_kwh_milli=int(previous["amount"]),
-                previous_read_on=str(previous["read_on"]),
-            )
         if self._row(
             "SELECT 1 FROM meter_readings WHERE berth_id = ? AND read_on = ? "
             "AND contract_id IS ? AND stay_id IS ?",
             (berth_id, read_on.isoformat(), contract_id, stay_id),
         ):
-            raise ConflictError(
+            raise dials.DuplicateReading(
                 "a reading already exists for that berth, day and agreement",
                 berth_id=berth_id,
                 read_on=read_on.isoformat(),
             )
+        dials.check_dial(self._connection, "meter", berth_id, read_on, kwh_milli)
         reading = MeterReading(
             id=new_id("mtr", now=self._clock.now()),
             berth_id=berth_id,
@@ -138,6 +127,7 @@ class MeterRepository(Audited):
         on: date,
         actor: str,
         rebill_cents: int = 0,
+        adjustments: dict[str, int] | None = None,
     ) -> MeterReading:
         """Write a new number on a reading that was keyed wrong, keeping what it said before.
 
@@ -148,32 +138,11 @@ class MeterRepository(Audited):
         if kwh_milli < 0:
             raise ValidationError("a meter reading cannot be negative", given=kwh_milli)
         reading = self.get(reading_id)
-        if reading.corrected:
-            raise ConflictError(
-                "that reading has already been corrected",
-                reading_id=reading.id,
-                corrected_on=reading.corrected_on.isoformat() if reading.corrected_on else "",
-            )
-        before = self._neighbour(
-            reading.berth_id, reading.contract_id, reading.stay_id, reading.read_on, before=True
+        if reading.corrected_on and on < reading.corrected_on:
+            raise ConflictError(f"repeat the correction with --on {reading.corrected_on} or later")
+        dials.check_dial(
+            self._connection, "meter", reading.berth_id, reading.read_on, kwh_milli, correcting=True
         )
-        after = self._neighbour(
-            reading.berth_id, reading.contract_id, reading.stay_id, reading.read_on, before=False
-        )
-        if before is not None and int(before["amount"]) > kwh_milli:
-            raise ConflictError(
-                "a reading cannot be lower than the one before it",
-                given_kwh_milli=kwh_milli,
-                previous_kwh_milli=int(before["amount"]),
-                previous_read_on=str(before["read_on"]),
-            )
-        if after is not None and int(after["amount"]) < kwh_milli:
-            raise ConflictError(
-                "a reading cannot be higher than the one after it",
-                given_kwh_milli=kwh_milli,
-                next_kwh_milli=int(after["amount"]),
-                next_read_on=str(after["read_on"]),
-            )
         self._connection.execute(
             "UPDATE meter_readings SET kwh_milli = ?, previous_kwh_milli = ?,"
             " corrected_on = ?, correct_reason = ?, rebill_cents = ? WHERE id = ?",
@@ -195,31 +164,14 @@ class MeterRepository(Audited):
                 "read_on": reading.read_on.isoformat(),
                 "was_kwh_milli": reading.kwh_milli,
                 "now_kwh_milli": kwh_milli,
+                "on": on.isoformat(),
+                "rebill_cents": rebill_cents,
+                "adjustments": adjustments or {},
                 "reason": reason,
             },
             actor=actor,
         )
         return self.get(reading.id)
-
-    def _neighbour(
-        self,
-        berth_id: str,
-        contract_id: str | None,
-        stay_id: str | None,
-        read_on: date,
-        *,
-        before: bool,
-    ) -> sqlite3.Row | None:
-        """The reading on the same meter either side of one day, or nothing when there is none."""
-        return correction_core.neighbour(
-            self._connection,
-            correction_core.POWER,
-            berth_id=berth_id,
-            contract_id=contract_id,
-            stay_id=stay_id,
-            read_on=read_on,
-            before=before,
-        )
 
     def get(self, reading_id: str) -> MeterReading:
         row = self._row(f"SELECT {_COLUMNS} FROM meter_readings WHERE id = ?", (reading_id,))
@@ -253,7 +205,7 @@ class MeterRepository(Audited):
         """Total per subject, in one query, for the agreements that have readings."""
         return totals_by_subject(
             self._connection,
-            table="meter_readings",
+            table="power_intervals",
             quantity="kwh_milli",
             subject_kind=subject_kind,
             period=period,

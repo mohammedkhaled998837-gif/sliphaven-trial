@@ -7,6 +7,7 @@ from datetime import date
 import click
 
 from sliphaven.cli.kit import AppContext, DateParam, table
+from sliphaven.cli.params import EventDay
 from sliphaven.cli.plan_view import schedule_payload, schedule_table
 from sliphaven.domain.instalments import agree_plan, cancel_plan, plan_for, revise_plan
 from sliphaven.store.repositories import resolve
@@ -30,7 +31,7 @@ def register(root: click.Group) -> None:
 @click.option("--instalments", required=True, type=click.IntRange(2, 12))
 @click.option("--every-days", default=30, show_default=True, type=click.IntRange(1, 90))
 @click.option("--reason", required=True, help="What the owner said, in a line.")
-@click.option("--on", "agreed_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "agreed_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def create_plan(
     context: AppContext,
@@ -137,7 +138,7 @@ def show_plan(context: AppContext, invoice_id: str, on_day: date | None) -> None
 @click.option("--instalments", required=True, type=click.IntRange(2, 12))
 @click.option("--every-days", default=30, show_default=True, type=click.IntRange(1, 90))
 @click.option("--reason", required=True, help="Why the arrangement is being stretched.")
-@click.option("--on", "on_day", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def revise(
     context: AppContext,
@@ -174,7 +175,7 @@ def revise(
 @plan.command("cancel")
 @click.option("--invoice", "invoice_id", required=True, help="Invoice id or number.")
 @click.option("--reason", required=True, help="Why the arrangement is being called off.")
-@click.option("--on", "on_day", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on_day", default=None, type=EventDay(), help="Defaults to today.")
 @click.pass_obj
 def cancel(context: AppContext, invoice_id: str, reason: str, on_day: date | None) -> None:
     """Call a plan off, keeping the schedule and the reason on file.

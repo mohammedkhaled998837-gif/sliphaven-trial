@@ -128,8 +128,8 @@ def test_the_collections_report_nets_the_refund(yard) -> None:
     _refund(connection, clock, invoice_id, "100.00")
     found = build_collections(connection, MAY)
     assert found.refunded == Money.parse("100.00")
-    assert found.collected == Money.parse("300.00")
-    assert found.still_owed == Money.parse("940.00")
+    assert found.collected == Money.parse("-100.00")
+    assert found.still_owed == Money.parse("1340.00")
     assert found.balances
 
 
@@ -183,7 +183,7 @@ def test_the_command_records_the_refund(cli_yard: dict[str, object]) -> None:
         db=db,
     )
     assert "refunded against" in body
-    status, _, errors = invoke_streams(
+    partial = invoke_json(
         [
             "payment",
             "refund",
@@ -191,6 +191,20 @@ def test_the_command_records_the_refund(cli_yard: dict[str, object]) -> None:
             reference,
             "--amount",
             "50.00",
+            "--reason",
+            "partial return",
+        ],
+        db=db,
+    )[1]
+    assert partial["paid_cents"] == 5000
+    status, _, errors = invoke_streams(
+        [
+            "payment",
+            "refund",
+            "--invoice",
+            reference,
+            "--amount",
+            "50.01",
             "--reason",
             "one too many",
         ],

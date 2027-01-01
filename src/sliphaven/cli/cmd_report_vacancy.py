@@ -38,7 +38,7 @@ def vacancy(context: AppContext, on: date | None, days: int, daily_rate: object)
     from sliphaven.money import Money
 
     day = on if on is not None else context.clock.today()
-    rate = daily_rate if isinstance(daily_rate, Money) else default_rate(context)
+    rate = daily_rate if isinstance(daily_rate, Money) else default_rate(context, day)
     found = build_vacancy_report(
         context.connection, context.clock, on=day, days=days, daily_rate=rate
     )
@@ -85,13 +85,15 @@ def vacancy(context: AppContext, on: date | None, days: int, daily_rate: object)
     )
 
 
-def default_rate(context: AppContext) -> Money:
+def default_rate(context: AppContext, on: date | None = None) -> Money:
     """A berth-day at the marina's own monthly tariff, or nothing when none is in force."""
-    from sliphaven.domain.reports.gaps import daily_rate as rate_for
-    from sliphaven.periods import month_bounds
+    from datetime import timedelta
 
-    today = context.clock.today()
+    from sliphaven.domain.reports.gaps import daily_rate as rate_for
+    from sliphaven.periods import DateRange
+
+    today = on or context.clock.today()
     rate, _berth = rate_for(
-        context.connection, context.clock, month_bounds(today.year, today.month)
+        context.connection, context.clock, DateRange(today, today + timedelta(days=1))
     )
     return rate

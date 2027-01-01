@@ -1,16 +1,7 @@
-"""What a month's billing came to, and what of it has been settled.
+"""Monthly changes to receivables by owner and dock.
 
-The office asks one question at the end of a month: we billed this much, how much
-of it did we actually get? The answer is not the cash report, because money that
-arrived this month may be paying last month's invoice, and it is not the aging
-report, because that one asks how old the debt is rather than which billing it
-belongs to.
-
-This report follows the invoices raised for one month's periods. Everything that
-settles one of them is counted against it, whenever it happened: payments,
-credit notes and write-offs, plus what is still owed. The identity the arithmetic
-has to satisfy is written down as a property, because a report that silently
-fails to add up is worse than no report.
+Charges less cash, credits and write-offs equal the change in debt. Refunds and
+reversals reduce collections in the window when the cash was returned.
 """
 
 from __future__ import annotations
@@ -24,6 +15,7 @@ from sliphaven.domain.reports.series import month_windows
 from sliphaven.errors import ValidationError
 from sliphaven.money import Money
 from sliphaven.periods import DateRange, month_bounds
+from sliphaven.store.money_days import movements
 from sliphaven.store.repositories.common import integer, text
 
 
@@ -63,111 +55,24 @@ class Collections:
         return Decimal(self.collected.cents) / Decimal(self.charged.cents)
 
 
-def _total(connection: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> Money:
-    row = connection.execute(sql, params).fetchone()
-    return Money(integer(row, "total"))
-
-
-#: One aggregate per way an invoice gets settled, and the day that settles it.
-_SETTLEMENTS: tuple[tuple[str, str, str], ...] = (
-    (
-        "collected",
-        "SELECT coalesce(sum(p.amount_cents), 0) AS total FROM payments p",
-        "p.received_on",
-    ),
-    (
-        "credited",
-        "SELECT coalesce(sum(c.amount_cents), 0) AS total FROM credit_notes c",
-        "c.issued_on",
-    ),
-    (
-        "written_off",
-        "SELECT coalesce(sum(w.amount_cents), 0) AS total FROM write_offs w",
-        "w.written_on",
-    ),
-    (
-        "refunded",
-        "SELECT coalesce(sum(r.amount_cents), 0) AS total FROM refunds r",
-        "r.refunded_on",
-    ),
-)
-
-
-def _settled(
-    connection: sqlite3.Connection,
-    query: str,
-    day_column: str,
-    window: tuple[str, str],
-    as_of: date | None,
-) -> Money:
-    """One settlement total for the month, up to ``as_of`` when a day is given."""
-    alias = day_column.split(".", 1)[0]
-    sql = (
-        f"{query} JOIN invoices i ON i.id = {alias}.invoice_id"
-        " WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ?"
-    )
-    params: tuple[object, ...] = window
-    if as_of is not None:
-        sql += f" AND {day_column} <= ?"
-        params = (*window, as_of.isoformat())
-    return _total(connection, sql, params)
-
-
 def build_collections(
     connection: sqlite3.Connection, period: DateRange, *, as_of: date | None = None
 ) -> Collections:
-    """The billing for one month's periods, and what settled it by a day.
+    """Charges and settlements posted in the window, through the optional cutoff."""
+    rows = movements(connection, "SELECT * FROM balances", period, through=as_of)
 
-    Without ``as_of`` the settlements are everything recorded since, which is what
-    the office wants today. With it, only the money that had arrived by that day
-    counts, so the position at a month's end can be read after the fact.
-    """
-    window = (period.start.isoformat(), period.end.isoformat())
-    billed = _total(
-        connection,
-        "SELECT coalesce(sum(l.amount_cents), 0) AS total FROM invoice_lines l"
-        " JOIN invoices i ON i.id = l.invoice_id"
-        " WHERE i.status = 'issued' AND l.kind <> 'late_fee'"
-        " AND i.period_start >= ? AND i.period_start < ?",
-        window,
-    )
-    late_fees = _total(
-        connection,
-        "SELECT coalesce(sum(l.amount_cents), 0) AS total FROM invoice_lines l"
-        " JOIN invoices i ON i.id = l.invoice_id"
-        " WHERE i.status = 'issued' AND l.kind = 'late_fee'"
-        " AND i.period_start >= ? AND i.period_start < ?",
-        window,
-    )
-    settled = {
-        name: _settled(connection, query, column, window, as_of)
-        for name, query, column in _SETTLEMENTS
-    }
-    collected = settled["collected"] - settled["refunded"]
-    if as_of is None:
-        still_owed = _total(
-            connection,
-            "SELECT coalesce(sum(i.total_cents - i.paid_cents - i.credited_cents"
-            " - i.written_off_cents), 0) AS total FROM invoices i"
-            " WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ?",
-            window,
-        )
-    else:
-        # At a past date the invoice totals are today's, so the balance is what the
-        # month charged less what had settled it by then. The identity then holds by
-        # construction rather than by a reconciliation nobody can see.
-        still_owed = (
-            billed + late_fees - settled["collected"] - settled["credited"] - settled["written_off"]
-        )
+    def total(column: str) -> Money:
+        return Money(sum(integer(row, column) for row in rows))
+
     return Collections(
         period=period,
-        billed=billed,
-        late_fees=late_fees,
-        collected=collected,
-        credited=settled["credited"],
-        written_off=settled["written_off"],
-        refunded=settled["refunded"],
-        still_owed=still_owed,
+        billed=total("total_cents") - total("fees"),
+        late_fees=total("fees"),
+        collected=total("paid_cents"),
+        credited=total("credited_cents"),
+        written_off=total("written_off_cents"),
+        refunded=total("refunded"),
+        still_owed=total("outstanding"),
     )
 
 
@@ -262,47 +167,15 @@ def collections_by_owner(
     ``as_of`` the settlements recorded after that day are added back to the balance,
     which is how a month-end position is read without rewriting the invoice totals.
     """
-    after = (as_of or date.max).isoformat()
-    rows = connection.execute(
-        """
-        WITH per_invoice AS (
-            SELECT i.id AS id, o.name AS owner_name,
-                   coalesce(sum(CASE WHEN l.kind <> 'late_fee' THEN l.amount_cents END), 0)
-                     AS billed,
-                   coalesce(sum(CASE WHEN l.kind = 'late_fee' THEN l.amount_cents END), 0)
-                     AS late_fees,
-                   i.total_cents - i.paid_cents - i.credited_cents - i.written_off_cents
-                     AS owed_now,
-                   (SELECT coalesce(sum(p.amount_cents), 0) FROM payments p
-                     WHERE p.invoice_id = i.id AND p.received_on > ?) AS paid_after,
-                   (SELECT coalesce(sum(c.amount_cents), 0) FROM credit_notes c
-                     WHERE c.invoice_id = i.id AND c.issued_on > ?) AS credited_after,
-                   (SELECT coalesce(sum(w.amount_cents), 0) FROM write_offs w
-                     WHERE w.invoice_id = i.id AND w.written_on > ?) AS written_after,
-                   i.paid_cents AS paid, i.credited_cents AS credited,
-                   i.written_off_cents AS written_off
-              FROM invoices i
-              JOIN owners o ON o.id = coalesce(
-                     (SELECT c.owner_id FROM contracts c
-                       WHERE i.subject_kind = 'contract' AND c.id = i.subject_id),
-                     (SELECT s.owner_id FROM stays s
-                       WHERE i.subject_kind = 'stay' AND s.id = i.subject_id))
-              LEFT JOIN invoice_lines l ON l.invoice_id = i.id
-             WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ?
-             GROUP BY i.id
-        )
-        SELECT owner_name,
-               sum(billed) AS billed,
-               sum(late_fees) AS late_fees,
-               sum(paid - paid_after) AS collected,
-               sum(credited - credited_after) AS credited,
-               sum(written_off - written_after) AS written_off,
-               sum(owed_now + paid_after + credited_after + written_after) AS still_owed
-          FROM per_invoice
-         GROUP BY owner_name
-        """,
-        (after, after, after, period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+    rows = movements(
+        connection,
+        """SELECT o.name owner_name, sum(total_cents-fees) billed,sum(fees) late_fees,
+       sum(paid_cents) collected,sum(credited_cents) credited,sum(written_off_cents) written_off,
+       sum(outstanding) still_owed FROM balances i JOIN owners o ON o.id=i.owner_id
+       GROUP BY o.id ORDER BY o.name""",
+        period,
+        through=as_of,
+    )
     found = [
         OwnerCollection(
             owner_name=text(row, "owner_name"),
@@ -338,39 +211,15 @@ def collections_by_dock(
     The rows add up to the month's total because they come from one query over the same lines
     the owner split uses.
     """
-    after = (as_of or date.max).isoformat()
-    rows = connection.execute(
-        """
-        WITH per_invoice AS (
-            SELECT i.id AS id, d.name AS dock_name,
-                   coalesce(sum(l.amount_cents), 0) AS billed,
-                   i.total_cents - i.paid_cents - i.credited_cents - i.written_off_cents
-                     AS owed_now,
-                   (SELECT coalesce(sum(p.amount_cents), 0) FROM payments p
-                     WHERE p.invoice_id = i.id AND p.received_on > ?) AS paid_after,
-                   (SELECT coalesce(sum(c.amount_cents), 0) FROM credit_notes c
-                     WHERE c.invoice_id = i.id AND c.issued_on > ?) AS credited_after,
-                   (SELECT coalesce(sum(w.amount_cents), 0) FROM write_offs w
-                     WHERE w.invoice_id = i.id AND w.written_on > ?) AS written_after,
-                   i.paid_cents AS paid
-              FROM invoices i
-              JOIN contracts c ON i.subject_kind = 'contract' AND c.id = i.subject_id
-              JOIN berths b ON b.id = c.berth_id
-              JOIN docks d ON d.id = b.dock_id
-              LEFT JOIN invoice_lines l ON l.invoice_id = i.id
-             WHERE i.status = 'issued' AND i.period_start >= ? AND i.period_start < ?
-             GROUP BY i.id
-        )
-        SELECT dock_name,
-               count(*) AS invoices,
-               sum(billed) AS billed,
-               sum(paid - paid_after) AS collected,
-               sum(owed_now + paid_after + credited_after + written_after) AS still_owed
-          FROM per_invoice
-         GROUP BY dock_name
-        """,
-        (after, after, after, period.start.isoformat(), period.end.isoformat()),
-    ).fetchall()
+    rows = movements(
+        connection,
+        """SELECT d.name dock_name, count(*) invoices,sum(total_cents) billed,
+       sum(paid_cents) collected,sum(outstanding) still_owed FROM balances i
+       JOIN berths b ON b.id=i.berth_id JOIN docks d ON d.id=b.dock_id
+       GROUP BY d.id ORDER BY d.name""",
+        period,
+        through=as_of,
+    )
     found = [
         DockCollection(
             dock_name=text(row, "dock_name"),

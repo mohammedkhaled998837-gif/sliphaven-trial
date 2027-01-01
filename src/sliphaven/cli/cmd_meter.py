@@ -6,7 +6,8 @@ from datetime import date
 
 import click
 
-from sliphaven.cli.kit import AppContext, DateParam
+from sliphaven.cli.kit import AppContext
+from sliphaven.cli.params import EventDay
 from sliphaven.cli.reading_list import correction_note, history_lines, usage_table
 from sliphaven.cli.render import reading_payload
 from sliphaven.domain.reading_correction import correct_reading
@@ -29,29 +30,61 @@ def register(root: click.Group) -> None:
 @click.option("--berth", "berth_id", required=True, help="Berth id or code.")
 @click.option("--contract", "contract_id", default=None)
 @click.option("--stay", "stay_id", default=None)
-@click.option("--on", "read_on", required=True, type=DateParam())
-@click.option("--kwh", required=True, type=int, help="Consumption since the last reading.")
+@click.option("--on", "read_on", required=True, type=EventDay())
+@click.option("--kwh", required=True, type=int, help="Dial figure in kWh.")
+@click.option("--opening", type=int, help="Dial at arrival, before this reading.")
+@click.option("--vacant", is_flag=True, help="Log the dial while the berth is empty.")
 @click.pass_obj
 def record(
     context: AppContext,
+    opening: int | None,
+    vacant: bool,
     berth_id: str,
     contract_id: str | None,
     stay_id: str | None,
     read_on: date,
     kwh: int,
 ) -> None:
-    """Record consumption for a contract or a stay."""
+    """Record the electricity dial."""
+    from sliphaven.domain.dials import intervals, opening_mark
+    from sliphaven.store.connection import transaction
+
+    berth = resolve.berth(context.connection, context.clock, berth_id).id
+    if vacant:
+        if contract_id or stay_id or opening is not None:
+            raise ValidationError("use --vacant alone without an agreement or opening")
+        opening_mark(
+            context.connection, "meter", berth, read_on, kwh * 1000, context.require_actor()
+        )
+        context.emit({"vacant": True, "dial": kwh}, f"vacant berth dial {kwh}")
+        return
     if (contract_id is None) == (stay_id is None):
         raise ValidationError("pass exactly one of --contract or --stay")
-    reading = MeterRepository(context.connection, context.clock).record(
-        berth_id=resolve.berth(context.connection, context.clock, berth_id).id,
-        read_on=read_on,
-        kwh_milli=kwh * 1000,
-        contract_id=contract_id,
-        stay_id=stay_id,
-        actor=context.require_actor(),
+    with transaction(context.connection):
+        if opening is not None:
+            opening_mark(
+                context.connection,
+                "meter",
+                berth,
+                read_on,
+                opening * 1000,
+                context.require_actor(),
+                subject=contract_id or stay_id,
+            )
+        reading = MeterRepository(context.connection, context.clock).record(
+            berth_id=berth,
+            read_on=read_on,
+            kwh_milli=kwh * 1000,
+            contract_id=contract_id,
+            stay_id=stay_id,
+            actor=context.require_actor(),
+        )
+    interval = intervals(context.connection, "meter", [reading.id])[reading.id]
+    note = "No earlier dial, counting from zero." if interval["previous"] is None else ""
+    context.emit(
+        {**_payload(reading), "used": interval["used"] / 1000, "note": note},
+        f"recorded {kwh} on {read_on}, used {interval['used'] / 1000:.3f} {note}",
     )
-    context.emit(_payload(reading), f"recorded {kwh} kWh on {reading.read_on}")
 
 
 @meter.command("correct")
@@ -60,15 +93,17 @@ def record(
 @click.option(
     "--reason", required=True, help="What was wrong: keyed a digit out, read the wrong dial."
 )
-@click.option("--on", "corrected_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "corrected_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option(
     "--rebill",
     is_flag=True,
     help="Move the invoice the month was billed on by the same consumption.",
 )
+@click.option("--accept-legacy", is_flag=True, help="Reprice a bill made by summing dial figures.")
 @click.pass_obj
 def correct(
     context: AppContext,
+    accept_legacy: bool,
     reading_id: str,
     kwh: int,
     reason: str,
@@ -77,9 +112,8 @@ def correct(
 ) -> None:
     """Write the right figure on a reading that was keyed wrong.
 
-    The row keeps its day and its agreement, so the interval it covers does not move. What it said
-    before and why it changed stay beside it, and a month that is already billed is refused: the
-    invoice is corrected first, so the bill and the meter cannot disagree.
+    Use --rebill after billing, even when paid. Each correction prices the whole interval
+    at its original terms and posts only the difference. History keeps every earlier value.
     """
     correction = correct_reading(
         context.connection,
@@ -90,6 +124,12 @@ def correct(
         on=corrected_on or context.clock.today(),
         actor=context.require_actor(),
         rebill=rebill,
+        accept_legacy=accept_legacy,
+    )
+    from sliphaven.money import Money
+
+    changes = "".join(
+        f"\n{number} {Money(cents)}" for number, cents in correction.adjustments.items()
     )
     context.emit(
         {
@@ -103,10 +143,12 @@ def correct(
             else None,
             "reason": correction.reading.correct_reason,
             "invoice": correction.invoice,
+            "adjustments": correction.adjustments,
             "rebilled_cents": correction.rebilled_cents,
         },
         f"reading {correction.reading.id} corrected from"
-        f" {correction.was_kwh_milli // 1000} to {correction.reading.kwh_milli // 1000} kWh",
+        f" {correction.was_kwh_milli // 1000} to {correction.reading.kwh_milli // 1000} kWh"
+        f"{changes}",
     )
 
 
@@ -178,6 +220,8 @@ def list_readings(
             (reading.id, reading.read_on.isoformat(), reading.kwh_milli, correction_note(reading))
             for reading in readings
         ],
+        connection=context.connection,
+        utility="meter",
         unit="kWh",
         scale=1000,
         empty="no readings for that agreement",
@@ -185,10 +229,19 @@ def list_readings(
     context.emit(
         {
             "readings": [
-                {**_payload(reading), "used_since_previous_milli": used[index]}
+                {
+                    **_payload(reading),
+                    "used_since_previous_milli": used[index],
+                    "used_milli": used[index] if used[index] is not None else reading.kwh_milli,
+                    "assumed_zero": used[index] is None,
+                }
                 for index, reading in enumerate(readings)
             ],
             "total_used_milli": total,
+            "consumed_milli": sum(
+                value if value is not None else reading.kwh_milli
+                for value, reading in zip(used, readings, strict=True)
+            ),
         },
         body,
     )

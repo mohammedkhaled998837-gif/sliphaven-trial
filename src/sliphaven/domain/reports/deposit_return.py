@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sliphaven.money import Money
+from sliphaven.store.money_days import contract_balances
 from sliphaven.store.repositories.common import text
 
 
@@ -60,38 +61,22 @@ class DepositReturnReport:
         return dict(sorted(totals.items(), key=lambda pair: -pair[1]))
 
 
-def _held(connection: sqlite3.Connection) -> dict[str, int]:
-    """What is still held on each contract, in cents."""
-    rows = connection.execute(
-        """
-        SELECT contract_id, SUM(
-                   CASE kind WHEN 'received' THEN amount_cents
-                             WHEN 'restored' THEN amount_cents
-                             ELSE -amount_cents END
-               ) AS held
-          FROM deposits
-         GROUP BY contract_id
-        """
-    ).fetchall()
-    return {text(row, "contract_id"): int(row["held"]) for row in rows}
-
-
 def build_deposit_return(connection: sqlite3.Connection, *, on: date) -> DepositReturnReport:
     """Every ended contract still holding a deposit, the longest held first."""
-    held = _held(connection)
+    _, held = contract_balances(connection, on)
     if not held:
         return DepositReturnReport(on=on, rows=())
     rows = connection.execute(
         """
         SELECT c.id AS contract_id, c.owner_id AS owner_id, o.name AS owner_name,
-               b.code AS berth_code, c.end_date AS ended_on, c.status AS status
-          FROM contracts c
+               b.code AS berth_code, c.agreed_end AS ended_on, c.agreed_status AS status
+          FROM contract_terms c
           JOIN owners o ON o.id = c.owner_id
           JOIN berths b ON b.id = c.berth_id
-         WHERE c.status = 'terminated' OR c.end_date <= ?
-         ORDER BY c.end_date
+         WHERE ? BETWEEN c.since AND c.until_day AND c.agreed_end <= ?
+         ORDER BY c.agreed_end
         """,
-        (on.isoformat(),),
+        (on.isoformat(), on.isoformat()),
     ).fetchall()
     found = []
     for row in rows:

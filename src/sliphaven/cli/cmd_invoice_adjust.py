@@ -14,7 +14,8 @@ import click
 
 from sliphaven.cli.cmd_invoice import invoice_payload
 from sliphaven.cli.cmd_report_debt import late_fee_terms
-from sliphaven.cli.kit import AppContext, DateParam, MoneyParam, listing
+from sliphaven.cli.kit import AppContext, MoneyParam, listing
+from sliphaven.cli.params import EventDay
 from sliphaven.domain.invoicing.late_fee import charge_late_fee, charge_overdue_late_fees
 from sliphaven.domain.invoicing.reissue import reissue_invoice
 from sliphaven.domain.invoicing.write_off_sweep import reverse_write_off
@@ -29,7 +30,7 @@ from sliphaven.store.repositories.late_fees import LateFeeRepository
 @click.argument("invoice_id")
 @click.option("--amount", required=True, type=MoneyParam(), help="How much will not be collected.")
 @click.option("--reason", required=True)
-@click.option("--on", "written_on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "written_on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option(
     "--reverse",
     "reverse",
@@ -88,7 +89,7 @@ def write_off(
     is_flag=True,
     help="Charge every overdue invoice that has not been charged today.",
 )
-@click.option("--on", "on", default=None, type=DateParam(), help="Defaults to today.")
+@click.option("--on", "on", default=None, type=EventDay(), help="Defaults to today.")
 @click.option(
     "--rate-bps",
     "rate_bps",

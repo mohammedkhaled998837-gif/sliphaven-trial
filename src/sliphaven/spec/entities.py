@@ -654,6 +654,14 @@ class Invoice:
         """True while the office has this invoice under dispute, and not after it is answered."""
         return self.disputed_on is not None and self.dispute_lifted_on is None
 
+    def disputed_as_of(self, day: date) -> bool:
+        """Was the query open at the close of that day?"""
+        return (
+            self.disputed_on is not None
+            and self.disputed_on <= day
+            and (self.dispute_lifted_on is None or day < self.dispute_lifted_on)
+        )
+
     @property
     def outstanding(self) -> Money:
         """What is still owed: the total less everything that settled it."""
@@ -754,6 +762,7 @@ class LedgerEntry:
     credit: Money
     memo: str
     created_at: str
+    posted_on: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

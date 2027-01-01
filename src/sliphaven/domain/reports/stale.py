@@ -98,9 +98,11 @@ def build_stale_report(
         "SELECT v.id AS id, v.name AS vessel, d.kind AS kind, d.expires_on AS since "
         "FROM vessel_documents d JOIN vessels v ON v.id = d.vessel_id "
         "WHERE d.kind = 'insurance' AND d.expires_on < ? "
-        "  AND (v.id IN (SELECT vessel_id FROM stays WHERE status = 'checked_in') "
-        "    OR v.id IN (SELECT vessel_id FROM contracts WHERE status = 'active'))",
-        (day.isoformat(),),
+        "  AND (v.id IN (SELECT vessel_id FROM occupied_stays WHERE status<>'planned' "
+        "          AND arrival_date<=? AND service_end>?) "
+        "    OR v.id IN (SELECT vessel_id FROM billable_contracts WHERE start_date<=? "
+        "          AND service_end>?)) ",
+        (day.isoformat(),) + (day.isoformat(),) * 4,
     ).fetchall():
         items.append(
             StaleItem(

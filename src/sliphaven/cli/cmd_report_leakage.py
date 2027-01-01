@@ -43,10 +43,18 @@ def leakage(context: AppContext, month: str | None, months: int | None) -> None:
     body += f"\ntotal {found.total} of {found.billed} billed, {found.share:.1%}" + (
         f"; the biggest is {found.worst}" if found.worst else ""
     )
+    from sliphaven.domain.dials import vacant_usage
+
+    power = vacant_usage(context.connection, "meter", period.start, period.end)
+    water = vacant_usage(context.connection, "water", period.start, period.end)
+    if power or water:
+        body += f"\nUnoccupied use {power / 1000:.3f} kWh and {water} litres, billed to nobody"
     context.emit(
         {
             "from": period.start.isoformat(),
             "to": period.end.isoformat(),
+            "vacant_kwh_milli": power,
+            "vacant_litres": water,
             "given_cents": {kind: amount.cents for kind, amount in found.given.items()},
             "total_cents": found.total.cents,
             "billed_cents": found.billed.cents,
